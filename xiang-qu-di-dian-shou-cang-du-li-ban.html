@@ -1,0 +1,2282 @@
+<!doctype html>
+<html lang="zh-Hant-HK">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>想去地點收藏（獨立版）</title>
+<!--
+  想去地點收藏 — 獨立版（單一 HTML，可放 GitHub Pages）
+  資料存喺使用者自己嘅 Supabase project；OCR 用 Tesseract.js 喺瀏覽器本地認字；
+  執笠檢查只用 Google Places API。運行時唔連任何 AI，唔經 Muse。
+  Supabase 連接已預填（publishable key 可公開，資料靠 RLS 保護）；
+  開頁面後入共用密碼就用得（背後係固定帳戶，唔使記 email），Google Places key 喺設定自行填。
+-->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root{
+    color-scheme:light dark;
+    --bg:#fff9f2; --surface:#ffffff; --surface-alt:#fff1e2;
+    --text:#2b2118; --dim:#8a7663; --border:#f0dfc9;
+    --accent:#e4572e; --accent-soft:#ffe3d3; --on-accent:#ffffff;
+    --mustard:#f2b705; --sage:#5a7d5a; --danger:#c62828;
+    --radius:18px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#1d1611; --surface:#2a2019; --surface-alt:#382b20;
+      --text:#f7ead9; --dim:#c2a98d; --border:#4a3828;
+      --accent:#ff7a4d; --accent-soft:#4d2c1e; --on-accent:#2b1608;
+      --sage:#93b893; --danger:#ff8a80;
+    }
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:"Noto Sans TC","PingFang TC","PingFang HK","Microsoft JhengHei",system-ui,sans-serif;
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
+  }
+  button,input,select,textarea{font:inherit;color:inherit}
+  button{cursor:pointer}
+  button:disabled{opacity:.45;cursor:default}
+  button,select,input:not([type="checkbox"]){min-height:2.25rem}
+  .wrap{max-width:48rem;margin:0 auto;padding:0 1rem}
+  .muted{color:var(--dim)} .small{font-size:.85rem} .tiny{font-size:.78rem}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:1rem}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;border-radius:999px;
+    border:1px solid var(--border);background:var(--surface);padding:.6rem 1.1rem;font-weight:700;text-decoration:none}
+  .btn-primary{background:var(--accent);color:var(--on-accent);border-color:transparent}
+  .btn-soft{background:var(--surface-alt);color:var(--accent);border-color:transparent}
+  .btn-danger{background:var(--danger);color:#fff;border-color:transparent}
+  .btn-block{width:100%;padding:.9rem 1.1rem;font-size:1.05rem}
+  .chip{border-radius:999px;padding:.45rem 1rem;font-size:.9rem;font-weight:700;
+    background:var(--surface);color:var(--dim);border:1px solid var(--border)}
+  .chip.active{background:var(--accent);color:#fff;border-color:transparent}
+  .chip.dashed{border-style:dashed;color:var(--accent);border-color:var(--accent)}
+  .field{margin-bottom:1rem}
+  .field label,.field .flabel{display:block;font-size:.9rem;font-weight:700;margin-bottom:.4rem}
+  .input{width:100%;border-radius:14px;border:1px solid var(--border);background:var(--surface);
+    padding:.75rem 1rem;font-size:1rem;outline:none}
+  .input:focus{border-color:var(--accent)}
+  textarea.input{resize:vertical}
+  .seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--surface-alt);padding:4px;border-radius:999px}
+  .seg button{border:0;background:transparent;border-radius:999px;padding:.65rem;font-weight:800;color:var(--dim)}
+  .seg button.active{background:var(--accent);color:var(--on-accent)}
+  .row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+  .notice{background:var(--accent-soft);border-radius:14px;padding:.75rem 1rem;font-weight:600;font-size:.92rem}
+  .error-box{background:#fdecea;color:#8e1414;border-radius:14px;padding:.75rem 1rem;font-weight:600;font-size:.92rem}
+  @media (prefers-color-scheme:dark){.error-box{background:#4a1f1f;color:#ffb4ab}}
+  .sticky-top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 94%,transparent);
+    backdrop-filter:blur(8px);padding:.75rem 0 .6rem}
+  .search{width:100%;border-radius:999px;border:1px solid var(--border);background:var(--surface);
+    padding:.8rem 1.25rem;font-size:1rem;outline:none;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+  .search:focus{border-color:var(--accent)}
+  .grid{display:grid;gap:1.25rem;margin-top:1.25rem}
+  @media(min-width:640px){.grid{grid-template-columns:1fr 1fr}}
+  .place{overflow:hidden;padding:0}
+  .place img.cover{width:100%;aspect-ratio:4/3;object-fit:cover;display:block}
+  .place .cover-fallback{width:100%;aspect-ratio:4/3;display:flex;align-items:center;justify-content:center}
+  .place .cover-fallback span{width:5rem;height:5rem;border-radius:50%;display:flex;align-items:center;
+    justify-content:center;font-size:2.2rem;font-weight:900;color:#fff}
+  .place .body{padding:1rem}
+  .badge{display:inline-block;border-radius:999px;padding:.2rem .65rem;font-size:.75rem;font-weight:700;color:#fff}
+  .tagline{color:var(--accent);font-weight:700;font-size:.88rem}
+  .bottombar{position:fixed;left:0;right:0;bottom:0;z-index:30;pointer-events:none;
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))}
+  .bottombar .inner{max-width:48rem;margin:0 auto;padding:0 1rem .9rem;display:flex;gap:.5rem;justify-content:flex-end;flex-wrap:wrap}
+  .bottombar .btn{pointer-events:auto;box-shadow:0 6px 20px rgba(0,0,0,.18);padding:.8rem 1.3rem}
+  .sheet{position:fixed;inset:0;z-index:40;overflow-y:auto;background:var(--bg);
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))}
+  .sheet-head{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;
+    gap:1rem;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(8px);padding:.8rem 0}
+  .sheet-head h2{margin:0;font-size:1.3rem;font-weight:900}
+  .modal-bg{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:flex;
+    align-items:flex-end;justify-content:center;padding:1rem}
+  @media(min-width:640px){.modal-bg{align-items:center}}
+  .modal{background:var(--surface);border-radius:var(--radius);padding:1.5rem;max-width:24rem;width:100%;text-align:center}
+  #toast{position:fixed;left:50%;top:1rem;transform:translateX(-50%);z-index:70;background:var(--text);
+    color:var(--bg);border-radius:999px;padding:.65rem 1.25rem;font-weight:700;font-size:.9rem;
+    box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:92vw;text-align:center}
+  .progress{height:.65rem;border-radius:999px;background:var(--surface-alt);overflow:hidden}
+  .progress>div{height:100%;background:var(--accent);border-radius:999px;transition:width .25s}
+  .shots{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;margin-top:1rem}
+  .shots figure{margin:0;border:1px solid var(--border);border-radius:14px;overflow:hidden}
+  .shots img{width:100%;aspect-ratio:3/4;object-fit:cover;object-position:top;display:block}
+  .shots figcaption{display:flex}
+  .shots figcaption button{flex:1;border:0;background:var(--surface-alt);padding:.5rem .25rem;
+    font-size:.78rem;font-weight:700;color:var(--accent)}
+  .rawline{display:flex;gap:.5rem;align-items:center;background:var(--bg);border-radius:12px;
+    padding:.5rem .75rem;font-size:.9rem;margin-bottom:.4rem}
+  .rawline span{flex:1;min-width:0;overflow-wrap:anywhere}
+  .rawline button{flex-shrink:0;border-radius:999px;background:var(--surface);border:1px solid var(--border);
+    padding:.35rem .7rem;font-size:.78rem;font-weight:700;color:var(--accent)}
+  pre.sql{background:#241a12;color:#f7ead9;border-radius:14px;padding:1rem;overflow-x:auto;
+    font-size:.78rem;line-height:1.5;white-space:pre}
+  .guide h3{margin:1.6rem 0 .5rem;font-size:1.1rem}
+  .guide ol,.guide ul{padding-left:1.3rem;line-height:1.75}
+  .guide code{background:var(--surface-alt);border-radius:6px;padding:.05rem .4rem;font-size:.88em;overflow-wrap:anywhere}
+  .result-group{margin-top:1.5rem}
+  .result-group h3{margin:0 0 .6rem}
+  .candidate{border:1px solid var(--border);border-radius:14px;padding:.75rem 1rem;margin-top:.5rem;background:var(--bg)}
+  .checkrow{display:flex;gap:.6rem;align-items:center;font-weight:600;padding:.4rem 0}
+  .checkrow input{width:1.3rem;height:1.3rem;accent-color:var(--accent)}
+  .crop-bg{position:fixed;inset:0;z-index:65;overflow-y:auto;background:rgba(0,0,0,.88);color:#fff}
+  .crop-box{position:relative;margin-top:1rem;border-radius:14px;overflow:hidden;background:#000;
+    touch-action:none;user-select:none;-webkit-user-select:none}
+  .crop-box img{display:block;width:100%}
+  .crop-rect{position:absolute;border:3px solid var(--mustard);background:rgba(255,255,255,.12);pointer-events:none}
+  .empty{text-align:center;padding:3rem 1.5rem;margin-top:2rem}
+  .empty .dot{width:4rem;height:4rem;border-radius:50%;background:var(--accent-soft);color:var(--accent);
+    display:flex;align-items:center;justify-content:center;font-size:1.5rem;font-weight:900;margin:0 auto}
+  h1.page{font-size:1.55rem;font-weight:900;margin:1.4rem 0 .4rem;line-height:1.3}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="sheet"></div>
+<div id="modal"></div>
+<div id="toast" role="status" hidden></div>
+
+<script>
+"use strict";
+/* ================= 基本設定同狀態 ================= */
+var CATEGORIES = ["食","玩","買","其他"];
+var CAT_COLOR = {"食":"#e4572e","玩":"#5a7d5a","買":"#b7791f","其他":"#8a7663"};
+var CFG_KEYS = { url:"placesApp.supabaseUrl", anon:"placesApp.supabaseAnonKey", google:"placesApp.googlePlacesKey" };
+/* 預設連接：Supabase project 已設定好，朋友唔使逐部電話入。
+   publishable key 本身可以公開，資料靠 RLS + 登入保護。
+   設定畫面可以覆寫；呢部裝置 localStorage 有存值嘅話以嗰個為準。 */
+var DEFAULT_CONFIG = {
+  url: "https://koualtmqeplfcjyxkkbb.supabase.co",
+  anon: "sb_publishable_BPB9vyXaJ4vuiE-_5hyT9A_qp-9gfeU"
+};
+/* 淨係入密碼：背後 Supabase Auth 用呢個固定帳戶，畫面唔顯示 email，
+   大家共用同一個密碼就睇到同一份 list。 */
+var SHARED_EMAIL = "place-saver@estheryu172.github.io";
+
+var state = {
+  config: {
+    url: localStorage.getItem(CFG_KEYS.url) || DEFAULT_CONFIG.url,
+    anon: localStorage.getItem(CFG_KEYS.anon) || DEFAULT_CONFIG.anon,
+    google: localStorage.getItem(CFG_KEYS.google) || ""
+  },
+  sb: null, user: null, authReady: false,
+  places: [], countries: [], previewUrls: {},
+  loading: false, loadError: "",
+  filters: { search:"", scope:"香港", country:"全部", category:"全部", visited:"全部" },
+  showAddCountry: false,
+  loginMode: "signin", loginMsg: "", loginError: "",
+  editor: null, check: null
+};
+
+function esc(s){
+  return String(s == null ? "" : s)
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+    .replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
+function $(sel, root){ return (root||document).querySelector(sel); }
+function $all(sel, root){ return Array.prototype.slice.call((root||document).querySelectorAll(sel)); }
+var toastTimer = null;
+function toast(msg){
+  var el = $("#toast");
+  el.textContent = msg; el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ el.hidden = true; }, 3400);
+}
+function confirmModal(title, body, confirmLabel, onConfirm){
+  var m = $("#modal");
+  m.innerHTML =
+    '<div class="modal-bg" role="dialog" aria-label="確認">' +
+      '<div class="modal">' +
+        '<p style="font-size:1.1rem;font-weight:900;margin:0">' + esc(title) + '</p>' +
+        (body ? '<p class="muted small" style="margin:.5rem 0 0">' + esc(body) + '</p>' : '') +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-top:1.25rem">' +
+          '<button type="button" class="btn" data-modal-cancel>Sor 㩒錯</button>' +
+          '<button type="button" class="btn btn-danger" data-modal-ok>' + esc(confirmLabel) + '</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  $("[data-modal-cancel]", m).addEventListener("click", function(){ m.innerHTML = ""; });
+  $("[data-modal-ok]", m).addEventListener("click", function(){
+    m.innerHTML = "";
+    onConfirm();
+  });
+}
+
+/* ================= Supabase 連接同登入 ================= */
+function hasConfig(){ return !!(state.config.url && state.config.anon); }
+
+function initSupabase(){
+  state.sb = null; state.user = null; state.authReady = false;
+  if (!hasConfig()) { render(); return; }
+  if (!window.supabase || !window.supabase.createClient){
+    state.loadError = "Supabase 程式庫載入唔到，請檢查網絡再重新整理頁面。";
+    state.authReady = true; render(); return;
+  }
+  try {
+    state.sb = window.supabase.createClient(state.config.url, state.config.anon);
+  } catch (e) {
+    state.loadError = "Supabase 設定唔啱，請去「設定」檢查 Project URL 同 key。";
+    state.authReady = true; render(); return;
+  }
+  state.sb.auth.getSession().then(function(res){
+    state.user = res.data && res.data.session ? res.data.session.user : null;
+    state.authReady = true;
+    render();
+    if (state.user) loadData();
+  }).catch(function(){
+    state.authReady = true;
+    state.loadError = "連唔到 Supabase，請檢查 Project URL 同網絡。";
+    render();
+  });
+  state.sb.auth.onAuthStateChange(function(_event, session){
+    var wasUser = state.user;
+    state.user = session ? session.user : null;
+    if (!wasUser && state.user) { render(); loadData(); }
+    if (wasUser && !state.user) { state.places = []; state.countries = []; render(); }
+  });
+}
+
+function saveConfig(url, anon, google){
+  state.config = { url: url.trim().replace(/\/+$/,""), anon: anon.trim(), google: google.trim() };
+  localStorage.setItem(CFG_KEYS.url, state.config.url);
+  localStorage.setItem(CFG_KEYS.anon, state.config.anon);
+  if (state.config.google) localStorage.setItem(CFG_KEYS.google, state.config.google);
+  else localStorage.removeItem(CFG_KEYS.google);
+  closeSheet();
+  initSupabase();
+  toast("設定儲存咗，連緊你嘅 Supabase…");
+}
+
+/* ================= 資料讀寫（全部經 RLS，只限自己） ================= */
+function rowToPlace(r){
+  return {
+    id: r.id, name: r.name || "", scope: r.scope || "香港",
+    country: r.country || "", category: r.category || "其他",
+    city: r.city || "", address: r.address || "", phone: r.phone || "",
+    openingHours: r.opening_hours || "", tags: Array.isArray(r.tags) ? r.tags : [],
+    notes: r.notes || "", sourceUrl: r.source_url || "",
+    previewPath: r.preview_path || "", visited: !!r.visited,
+    googlePlaceId: r.google_place_id || "",
+    lastCheckedAt: r.last_checked_at || "", createdAt: r.created_at || ""
+  };
+}
+function placeToRow(p){
+  return {
+    name: p.name, scope: p.scope,
+    country: p.scope === "旅行" ? (p.country || null) : null,
+    category: p.category, city: p.city, address: p.address, phone: p.phone,
+    opening_hours: p.openingHours, tags: p.tags, notes: p.notes,
+    source_url: p.sourceUrl, visited: p.visited
+  };
+}
+
+function loadData(){
+  if (!state.sb || !state.user) return;
+  state.loading = true; state.loadError = "";
+  renderMainList();
+  Promise.all([
+    state.sb.from("places").select("*").order("created_at", { ascending: false }),
+    state.sb.from("countries").select("*").order("created_at", { ascending: true })
+  ]).then(function(results){
+    var pRes = results[0], cRes = results[1];
+    if (pRes.error || cRes.error){
+      var err = pRes.error || cRes.error;
+      state.loading = false;
+      state.loadError = "讀唔到資料：" + err.message +
+        "（Supabase 已設定好；如果持續出錯，去「設定」檢查連接係咪俾人改過）";
+      renderMainList();
+      return;
+    }
+    state.places = (pRes.data || []).map(rowToPlace);
+    state.countries = cRes.data || [];
+    state.loading = false;
+    renderMainList();
+    refreshPreviewUrls();
+    if (state.countries.length === 0) seedCountries();
+  }).catch(function(e){
+    state.loading = false;
+    state.loadError = "連唔到 Supabase：" + (e && e.message ? e.message : e);
+    renderMainList();
+  });
+}
+
+function seedCountries(){
+  var names = ["日本","泰國","台灣"];
+  var rows = names.map(function(n){ return { name: n }; });
+  state.sb.from("countries").insert(rows).select().then(function(res){
+    if (!res.error && res.data){
+      state.countries = res.data;
+      renderMainList();
+    }
+  });
+}
+
+function refreshPreviewUrls(){
+  var paths = state.places.map(function(p){ return p.previewPath; }).filter(Boolean);
+  if (!paths.length || !state.sb) return;
+  state.sb.storage.from("previews").createSignedUrls(paths, 3600).then(function(res){
+    if (res.error || !res.data) return;
+    res.data.forEach(function(item){
+      if (item.signedUrl && item.path) state.previewUrls[item.path] = item.signedUrl;
+    });
+    renderMainList();
+  });
+}
+
+function ensureCountry(name){
+  name = (name || "").trim();
+  if (!name) return Promise.resolve();
+  var exists = state.countries.some(function(c){ return c.name === name; });
+  if (exists) return Promise.resolve();
+  return state.sb.from("countries").insert({ name: name }).select().single().then(function(res){
+    if (!res.error && res.data) state.countries.push(res.data);
+  });
+}
+/* ================= 主畫面 ================= */
+function render(){
+  var app = $("#app");
+  if (!hasConfig()){ app.innerHTML = setupHtml(); bindSetup(); return; }
+  if (!state.authReady){
+    app.innerHTML = '<div class="wrap"><p class="muted" style="padding:4rem 0;text-align:center">連緊你嘅 Supabase…</p></div>';
+    return;
+  }
+  if (!state.user){ app.innerHTML = loginHtml(); bindLogin(); return; }
+  app.innerHTML = mainHtml();
+  bindMain();
+  renderMainList();
+}
+
+function setupHtml(){
+  return '<div class="wrap" style="padding-bottom:4rem">' +
+    '<h1 class="page">想去地點收藏<br><span style="color:var(--accent)">獨立版</span></h1>' +
+    '<p class="muted" style="line-height:1.7">資料存喺<b>你自己嘅 Supabase</b>，唔經任何 AI。' +
+    '截圖認字喺你部電話本地做（Tesseract），檢查執咗未只用 Google Places。' +
+    'Supabase project、SQL 同登入設定已經整好，連接亦已預填，唔使逐部電話入。</p>' +
+    '<div class="card" style="margin-top:1.25rem">' +
+      '<h2 style="margin:0 0 .5rem;font-size:1.1rem">仲差幾步</h2>' +
+      '<p class="muted small" style="line-height:1.7;margin:0 0 1rem">' +
+      '第一次用先設定共用密碼、登入後匯入現有兩個地點，再喺設定填 Google Places API key 就齊晒。' +
+      '詳情睇設定指南。</p>' +
+      '<button type="button" class="btn btn-primary btn-block" data-open-guide>睇設定指南（跟住做）</button>' +
+    '</div>' +
+    configFormHtml("連接設定（已預填，一般唔使改）") +
+    '<p class="muted tiny" style="line-height:1.7">Supabase 連接已預填；如果你喺呢度改咗，' +
+    '新值只會存喺呢部裝置嘅瀏覽器（localStorage）並覆寫預設。Google key 亦只存呢部裝置。</p>' +
+  '</div>';
+}
+
+function configFormHtml(title){
+  return '<form class="card" id="config-form" style="margin-top:1.25rem">' +
+    '<h2 style="margin:0 0 1rem;font-size:1.1rem">' + esc(title) + '</h2>' +
+    '<div class="field"><label for="cfg-url">Supabase Project URL</label>' +
+      '<input class="input" id="cfg-url" inputmode="url" placeholder="https://xxxxxxxx.supabase.co" value="' + esc(state.config.url) + '">' +
+      '<p class="muted tiny" style="margin:.35rem 0 0">已預填設定好嘅 project，一般唔使改；想轉去另一個 project 先喺度覆寫。</p></div>' +
+    '<div class="field"><label for="cfg-anon">Supabase publishable / anon key</label>' +
+      '<input class="input" id="cfg-anon" placeholder="sb_publishable_… 或者 eyJ…" value="' + esc(state.config.anon) + '">' +
+      '<p class="muted tiny" style="margin:.35rem 0 0">已預填 publishable key（可以公開，資料靠登入同 RLS 保護）。' +
+      '唔好填 service_role / secret key，嗰條唔可以放喺網頁度。</p></div>' +
+    '<div class="field"><label for="cfg-google">Google Places API key（可之後先填）</label>' +
+      '<input class="input" id="cfg-google" placeholder="AIza…" value="' + esc(state.config.google) + '">' +
+      '<p class="muted tiny" style="margin:.35rem 0 0">用嚟「檢查執咗未」，要自己喺 Google Cloud 整好再填，唔會預填。未填都用得收藏功能，之後喺設定再補。</p></div>' +
+    '<p class="error-box" id="cfg-error" hidden></p>' +
+    '<button type="submit" class="btn btn-primary btn-block">儲存並連接</button>' +
+  '</form>';
+}
+
+function bindConfigForm(root){
+  var form = $("#config-form", root || document);
+  if (!form) return;
+  form.addEventListener("submit", function(e){
+    e.preventDefault();
+    var url = $("#cfg-url").value.trim();
+    var anon = $("#cfg-anon").value.trim();
+    var google = $("#cfg-google").value.trim();
+    var err = $("#cfg-error");
+    var showErr = function(msg){ err.textContent = msg; err.hidden = false; };
+    if (!/^https:\/\//.test(url)) { showErr("Project URL 要係 https:// 開頭，喺 Supabase Settings → API 度抄返嚟。"); return; }
+    if (anon.length < 20) { showErr("publishable / anon key 好似唔完整，請抄齊成條。"); return; }
+    if (/service_role/.test(anon)) { showErr("呢條係 service_role key，唔可以放喺網頁。請用 publishable / anon key。"); return; }
+    saveConfig(url, anon, google);
+  });
+}
+function bindSetup(){
+  bindConfigForm(document);
+  var g = $("[data-open-guide]");
+  if (g) g.addEventListener("click", openGuide);
+}
+
+function loginHtml(){
+  var signup = state.loginMode === "signup";
+  return '<div class="wrap" style="padding-bottom:4rem">' +
+    '<h1 class="page">登入你嘅收藏</h1>' +
+    '<p class="muted" style="line-height:1.7">淨係入密碼就得，唔使記 email。' +
+    '你同朋友共用同一個密碼，大家睇到同一份 list。未登入睇唔到地點同 preview 圖。</p>' +
+    (state.loadError ? '<p class="error-box">' + esc(state.loadError) + '</p>' : '') +
+    '<form class="card" id="login-form" style="margin-top:1.25rem">' +
+      (signup
+        ? '<p style="font-weight:900;margin:0 0 1rem">第一次用，設定密碼</p>' +
+          '<p class="muted small" style="line-height:1.65;margin:0 0 1rem">' +
+          '設定一個專用密碼（唔好同 Supabase account 或者其他帳戶重複），之後你同朋友入呢個密碼就入到。</p>'
+        : '') +
+      '<div class="field"><label for="login-password">' + (signup ? "設定密碼" : "密碼") + '</label>' +
+        '<input class="input" id="login-password" type="password" autocomplete="' +
+          (signup ? "new-password" : "current-password") + '" required minlength="6" ' +
+          'placeholder="' + (signup ? "最少 6 個字" : "入共用密碼") + '"></div>' +
+      (signup
+        ? '<div class="field"><label for="login-password2">再入一次確認</label>' +
+          '<input class="input" id="login-password2" type="password" autocomplete="new-password" ' +
+          'required minlength="6" placeholder="再入一次上面個密碼"></div>'
+        : '') +
+      (state.loginError ? '<p class="error-box" role="alert">' + esc(state.loginError) + '</p>' : '') +
+      (state.loginMsg ? '<p class="notice">' + esc(state.loginMsg) + '</p>' : '') +
+      '<button type="submit" class="btn btn-primary btn-block" id="login-submit">' +
+        (signup ? "設定密碼並登入" : "登入") + '</button>' +
+      '<p style="text-align:center;margin:1rem 0 0">' +
+        '<button type="button" data-login-mode="' + (signup ? "signin" : "signup") + '" ' +
+          'style="border:0;background:transparent;color:var(--accent);font-weight:700;' +
+          'text-decoration:underline;padding:.5rem">' +
+          (signup ? "已經有密碼，返去登入" : "第一次用，設定密碼") + '</button></p>' +
+    '</form>' +
+    '<div class="row" style="margin-top:1rem">' +
+      '<button type="button" class="btn" data-open-guide>設定指南</button>' +
+      '<button type="button" class="btn" data-open-settings>設定（改 key）</button>' +
+    '</div>' +
+  '</div>';
+}
+
+function bindLogin(){
+  $all("[data-login-mode]").forEach(function(b){
+    b.addEventListener("click", function(){
+      state.loginMode = b.getAttribute("data-login-mode");
+      state.loginError = ""; state.loginMsg = "";
+      render();
+      var pw = $("#login-password"); if (pw) pw.focus();
+    });
+  });
+  var g = $("[data-open-guide]"); if (g) g.addEventListener("click", openGuide);
+  var s = $("[data-open-settings]"); if (s) s.addEventListener("click", openSettings);
+  $("#login-form").addEventListener("submit", function(e){
+    e.preventDefault();
+    var password = $("#login-password").value;
+    var btn = $("#login-submit");
+    state.loginError = ""; state.loginMsg = "";
+    var fail = function(msg){
+      btn.disabled = false;
+      state.loginError = msg;
+      render();
+      var pw = $("#login-password"); if (pw) pw.focus();
+    };
+    var enter = function(user, msg){
+      state.user = user;
+      render(); loadData();
+      if (msg) toast(msg);
+    };
+    var signIn = function(onError){
+      return state.sb.auth.signInWithPassword({ email: SHARED_EMAIL, password: password })
+        .then(function(res){
+          if (res.error){ onError(res.error); return; }
+          enter(res.data.user);
+        });
+    };
+    if (state.loginMode === "signup"){
+      var password2 = $("#login-password2").value;
+      if (password !== password2){
+        state.loginError = "兩次入嘅密碼唔一樣，請再入過。";
+        render();
+        var pw2 = $("#login-password"); if (pw2) pw2.focus();
+        return;
+      }
+      btn.disabled = true; btn.textContent = "等陣…";
+      state.sb.auth.signUp({ email: SHARED_EMAIL, password: password }).then(function(res){
+        if (res.error){
+          if (/already registered|already exists/i.test(res.error.message)){
+            state.loginMode = "signin";
+            fail("密碼已經設定好啦，直接入密碼登入就得。");
+          } else fail("設定唔到密碼：" + res.error.message);
+          return;
+        }
+        /* Supabase 對已存在帳戶可能唔俾 error，改為回傳冇 identities 嘅 user */
+        var identities = res.data && res.data.user && res.data.user.identities;
+        if (identities && identities.length === 0){
+          state.loginMode = "signin";
+          fail("密碼已經設定好啦，直接入密碼登入就得。");
+          return;
+        }
+        if (res.data && res.data.session){
+          enter(res.data.session.user, "密碼設定好，歡迎！");
+          return;
+        }
+        /* 冇即時 session 就用啱啱設定嘅密碼自動登入 */
+        signIn(function(err){
+          state.loginMode = "signin";
+          fail("密碼設定好，但自動登入唔到（" + err.message + "），請入返密碼登入。");
+        }).catch(function(err){
+          state.loginMode = "signin";
+          fail("密碼設定好，但連唔到 Supabase（" + err.message + "），請入返密碼登入。");
+        });
+      }).catch(function(err){ fail("連唔到 Supabase：" + err.message); });
+    } else {
+      btn.disabled = true; btn.textContent = "等陣…";
+      signIn(function(err){
+        if (/invalid login/i.test(err.message))
+          fail("密碼唔啱，請再試一次。如果未設定過密碼，㩒下面「第一次用，設定密碼」。");
+        else fail("登入唔到：" + err.message);
+      }).catch(function(err){ fail("連唔到 Supabase：" + err.message); });
+    }
+  });
+}
+
+/* ---- 主列表 ---- */
+function mainHtml(){
+  return '<div class="wrap" style="padding-bottom:7.5rem">' +
+    '<p class="muted small" style="margin:1rem 0 0">碌到想去嘅地方，截圖掉入嚟就記低；想出門嗰陣搜尋或者揀分類就搵得返。</p>' +
+    '<div class="sticky-top">' +
+      '<label class="sr-only" for="global-search">搜尋地點</label>' +
+      '<input class="search" id="global-search" placeholder="搜尋：大阪、荃灣、拉麵、店名…" value="' + esc(state.filters.search) + '">' +
+      '<div id="scope-tabs" style="margin-top:.75rem"></div>' +
+    '</div>' +
+    '<div id="filter-area"></div>' +
+    '<div id="list-area"></div>' +
+  '</div>' +
+  '<div class="bottombar"><div class="inner">' +
+    '<button type="button" class="btn" data-open-settings>設定</button>' +
+    '<button type="button" class="btn btn-soft" data-open-check>檢查執咗未</button>' +
+    '<button type="button" class="btn btn-primary" data-add-place>＋ 新增地點</button>' +
+  '</div></div>';
+}
+
+function bindMain(){
+  var search = $("#global-search");
+  search.addEventListener("input", function(){
+    state.filters.search = search.value;
+    renderMainList();
+  });
+  $("[data-open-settings]").addEventListener("click", openSettings);
+  $("[data-open-check]").addEventListener("click", openCheck);
+  $("[data-add-place]").addEventListener("click", function(){ openEditor(null); });
+}
+
+function filteredPlaces(){
+  var f = state.filters;
+  var searching = f.search.trim().length > 0;
+  var list = state.places.slice();
+  if (searching){
+    var keywords = f.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    list = list.filter(function(p){
+      var hay = [p.name, p.scope, p.country, p.category, p.city, p.address,
+        p.phone, p.openingHours, p.notes, p.tags.join(" ")].join(" ").toLowerCase();
+      return keywords.every(function(k){ return hay.indexOf(k) >= 0; });
+    });
+  } else {
+    list = list.filter(function(p){ return p.scope === f.scope; });
+    if (f.scope === "旅行" && f.country !== "全部")
+      list = list.filter(function(p){ return p.country === f.country; });
+    if (f.category !== "全部")
+      list = list.filter(function(p){ return p.category === f.category; });
+  }
+  if (f.visited === "未去") list = list.filter(function(p){ return !p.visited; });
+  if (f.visited === "去過") list = list.filter(function(p){ return p.visited; });
+  return list;
+}
+function countFor(scope, category, country){
+  return state.places.filter(function(p){
+    return p.scope === scope &&
+      (!category || category === "全部" || p.category === category) &&
+      (!country || country === "全部" || p.country === country);
+  }).length;
+}
+function pathLabel(p){
+  return p.scope === "香港" ? "香港 › " + p.category
+    : "旅行 › " + (p.country || "其他國家") + " › " + p.category;
+}
+function fmtDate(iso){
+  if (!iso) return "";
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" +
+    String(d.getDate()).padStart(2,"0");
+}
+
+function renderMainList(){
+  var tabs = $("#scope-tabs"), filterArea = $("#filter-area"), listArea = $("#list-area");
+  if (!tabs || !filterArea || !listArea) return;
+  var f = state.filters;
+  var searching = f.search.trim().length > 0;
+  var list = filteredPlaces();
+
+  if (searching){
+    tabs.innerHTML = '<p class="muted small" style="margin:0" role="status">搜尋「' +
+      esc(f.search.trim()) + '」搵到 ' + list.length + ' 個地點' +
+      ' <button type="button" class="btn" data-clear-search style="padding:.25rem .8rem;margin-left:.4rem">清除</button></p>';
+  } else {
+    tabs.innerHTML = '<div class="seg" role="tablist" aria-label="香港定旅行">' +
+      ["香港","旅行"].map(function(s){
+        return '<button type="button" role="tab" data-scope-tab="' + s + '" class="' +
+          (f.scope === s ? "active" : "") + '">' + s +
+          ' <span style="opacity:.8;font-size:.85em">' + countFor(s) + '</span></button>';
+      }).join("") + '</div>';
+  }
+
+  var fh = "";
+  if (!searching && f.scope === "旅行"){
+    fh += '<div class="row" style="margin-top:.25rem" aria-label="揀國家">';
+    fh += '<button type="button" class="chip' + (f.country === "全部" ? " active" : "") +
+      '" data-country="全部">全部國家 ' + countFor("旅行") + '</button>';
+    state.countries.forEach(function(c){
+      fh += '<span class="row" style="gap:.25rem"><button type="button" class="chip' +
+        (f.country === c.name ? " active" : "") + '" data-country="' + esc(c.name) + '">' +
+        esc(c.name) + ' ' + countFor("旅行", null, c.name) + '</button>';
+      if (f.country === c.name && countFor("旅行", null, c.name) === 0)
+        fh += '<button type="button" class="chip" data-delete-country="' + esc(c.id) +
+          '" style="color:var(--danger)">刪國家</button>';
+      fh += '</span>';
+    });
+    fh += '<button type="button" class="chip dashed" data-toggle-add-country>＋ 加國家</button></div>';
+    if (state.showAddCountry){
+      fh += '<form id="add-country-form" class="row" style="margin-top:.75rem">' +
+        '<input class="input" id="new-country" placeholder="例如：韓國" style="flex:1;min-width:0;border-radius:999px">' +
+        '<button type="submit" class="btn btn-primary">加</button></form>';
+    }
+  }
+  if (!searching){
+    fh += '<div class="row" style="margin-top:.75rem" aria-label="揀分類">';
+    fh += '<button type="button" class="chip' + (f.category === "全部" ? " active" : "") +
+      '" data-category="全部">全部</button>';
+    CATEGORIES.forEach(function(cat){
+      var active = f.category === cat;
+      fh += '<button type="button" class="chip' + (active ? " active" : "") +
+        '" data-category="' + cat + '"' +
+        (active ? ' style="background:' + CAT_COLOR[cat] + '"' : '') + '>' +
+        cat + ' ' + countFor(f.scope, cat, f.scope === "旅行" ? f.country : null) + '</button>';
+    });
+    fh += '</div>';
+  }
+  fh += '<div class="row" style="margin-top:.75rem" aria-label="去過定未去">' +
+    '<span class="muted small" style="font-weight:700">顯示</span>' +
+    ["全部","未去","去過"].map(function(v){
+      var active = f.visited === v;
+      return '<button type="button" class="chip' + (active ? " active" : "") +
+        '" data-visited-filter="' + v + '"' +
+        (active ? ' style="background:var(--text);color:var(--bg)"' : '') + '>' + v + '</button>';
+    }).join("") + '</div>';
+  filterArea.innerHTML = fh;
+
+  if (state.loading){
+    listArea.innerHTML = '<p class="muted" style="padding:4rem 0;text-align:center">載入緊你嘅收藏…</p>';
+  } else if (state.loadError){
+    listArea.innerHTML = '<div class="card empty"><p>' + esc(state.loadError) + '</p>' +
+      '<div class="row" style="justify-content:center;margin-top:1rem">' +
+      '<button type="button" class="btn btn-primary" data-retry-load>重新載入</button>' +
+      '<button type="button" class="btn" data-open-guide2>設定指南</button></div></div>';
+  } else if (list.length === 0){
+    listArea.innerHTML = '<div class="card empty">' +
+      '<div class="dot">' + (searching ? "搜" : f.scope === "香港" ? "港" : "旅") + '</div>' +
+      '<p style="font-weight:800;margin:1rem 0 .25rem">' +
+        (searching ? "搵唔到「" + esc(f.search.trim()) + "」"
+          : f.scope === "旅行" && f.country !== "全部" ? esc(f.country) + "仲未有收藏"
+          : "呢度仲未有收藏") + '</p>' +
+      '<p class="muted small" style="margin:0">' +
+        (searching ? "試吓打城市、地區或者店名嘅一部分。"
+          : "喺 Threads / IG 見到想去嘅地方，截圖之後㩒下面「新增地點」掉入嚟啦。") + '</p></div>';
+  } else {
+    listArea.innerHTML = '<section class="grid" aria-label="地點列表">' +
+      list.map(placeCardHtml).join("") + '</section>';
+  }
+
+  bindMainListEvents();
+}
+
+function placeCardHtml(p){
+  var url = p.previewPath ? state.previewUrls[p.previewPath] : "";
+  var cover = url
+    ? '<img class="cover" src="' + esc(url) + '" alt="' + esc(p.name) + ' preview 圖" loading="lazy">'
+    : '<div class="cover-fallback" style="background:' + CAT_COLOR[p.category] + '22" aria-hidden="true">' +
+      '<span style="background:' + CAT_COLOR[p.category] + '">' + esc(p.category) + '</span></div>';
+  var h = '<article class="card place">' + cover + '<div class="body">';
+  h += '<div style="display:flex;justify-content:space-between;gap:.5rem;align-items:flex-start">' +
+    '<h2 style="margin:0;font-size:1.12rem;font-weight:900;line-height:1.35;min-width:0">' + esc(p.name) + '</h2>' +
+    '<span class="badge" style="background:' + CAT_COLOR[p.category] + ';flex-shrink:0">' + esc(pathLabel(p)) + '</span></div>';
+  h += '<div class="row" style="margin-top:.6rem">';
+  if (p.city) h += '<span class="badge" style="background:var(--surface-alt);color:var(--text)">' + esc(p.city) + '</span>';
+  h += '<span class="badge" style="background:' + (p.visited ? "var(--sage)" : "var(--surface-alt)") +
+    ';color:' + (p.visited ? "#fff" : "var(--dim)") + '">' + (p.visited ? "去過" : "未去") + '</span>';
+  h += '</div>';
+  if (p.tags.length) h += '<p class="tagline" style="margin:.55rem 0 0">' + esc(p.tags.join("；")) + '</p>';
+  if (p.address) h += '<p class="small" style="margin:.7rem 0 0;line-height:1.6">' +
+    '<b class="muted">地址 </b>' + esc(p.address) + '</p>';
+  var meta = [p.openingHours, p.phone].filter(Boolean).join(" · ");
+  if (meta) h += '<p class="small muted" style="margin:.3rem 0 0">' + esc(meta) + '</p>';
+  if (p.notes) h += '<p class="small muted" style="margin:.5rem 0 0;line-height:1.6">' + esc(p.notes) + '</p>';
+  if (p.lastCheckedAt) h += '<p class="tiny muted" style="margin:.5rem 0 0">上次檢查執咗未：' +
+    esc(fmtDate(p.lastCheckedAt)) + '</p>';
+  h += '<div class="row" style="margin-top:1rem;border-top:1px solid var(--border);padding-top:.8rem">';
+  if (p.sourceUrl) h += '<a class="btn btn-soft" style="padding:.45rem 1rem" href="' + esc(p.sourceUrl) +
+    '" target="_blank" rel="noreferrer">開原 po</a>';
+  h += '<button type="button" class="btn" style="padding:.45rem 1rem" data-toggle-visited="' + esc(p.id) + '">' +
+    (p.visited ? "轉返未去" : "去過啦") + '</button>';
+  h += '<span style="flex:1"></span>';
+  h += '<button type="button" class="btn" style="padding:.45rem .8rem;border:0" data-edit-place="' + esc(p.id) + '">編輯</button>';
+  h += '<button type="button" class="btn" style="padding:.45rem .8rem;border:0;color:var(--danger)" data-delete-place="' + esc(p.id) + '">刪除</button>';
+  h += '</div></div></article>';
+  return h;
+}
+
+function findPlace(id){ return state.places.filter(function(p){ return p.id === id; })[0]; }
+
+function bindMainListEvents(){
+  var f = state.filters;
+  $all("[data-scope-tab]").forEach(function(b){
+    b.addEventListener("click", function(){
+      f.scope = b.getAttribute("data-scope-tab"); f.category = "全部"; renderMainList();
+    });
+  });
+  var clear = $("[data-clear-search]");
+  if (clear) clear.addEventListener("click", function(){
+    f.search = ""; var s = $("#global-search"); if (s) s.value = ""; renderMainList();
+  });
+  $all("[data-country]").forEach(function(b){
+    b.addEventListener("click", function(){ f.country = b.getAttribute("data-country"); renderMainList(); });
+  });
+  $all("[data-category]").forEach(function(b){
+    b.addEventListener("click", function(){ f.category = b.getAttribute("data-category"); renderMainList(); });
+  });
+  $all("[data-visited-filter]").forEach(function(b){
+    b.addEventListener("click", function(){ f.visited = b.getAttribute("data-visited-filter"); renderMainList(); });
+  });
+  var toggleAdd = $("[data-toggle-add-country]");
+  if (toggleAdd) toggleAdd.addEventListener("click", function(){
+    state.showAddCountry = !state.showAddCountry; renderMainList();
+    var inp = $("#new-country"); if (inp) inp.focus();
+  });
+  var addForm = $("#add-country-form");
+  if (addForm) addForm.addEventListener("submit", function(e){
+    e.preventDefault();
+    var name = $("#new-country").value.trim();
+    if (!name) return;
+    ensureCountry(name).then(function(){
+      state.showAddCountry = false; f.country = name; renderMainList();
+      toast("加咗「" + name + "」");
+    });
+  });
+  $all("[data-delete-country]").forEach(function(b){
+    b.addEventListener("click", function(){
+      var id = b.getAttribute("data-delete-country");
+      state.sb.from("countries").delete().eq("id", id).then(function(res){
+        if (res.error){ toast("刪唔到國家：" + res.error.message); return; }
+        state.countries = state.countries.filter(function(c){ return c.id !== id; });
+        f.country = "全部"; renderMainList(); toast("刪咗國家");
+      });
+    });
+  });
+  var retry = $("[data-retry-load]");
+  if (retry) retry.addEventListener("click", loadData);
+  var guide2 = $("[data-open-guide2]");
+  if (guide2) guide2.addEventListener("click", openGuide);
+
+  $all("[data-toggle-visited]").forEach(function(b){
+    b.addEventListener("click", function(){
+      var p = findPlace(b.getAttribute("data-toggle-visited"));
+      if (!p) return;
+      state.sb.from("places").update({ visited: !p.visited }).eq("id", p.id).then(function(res){
+        if (res.error){ toast("更新唔到：" + res.error.message); return; }
+        p.visited = !p.visited; renderMainList();
+        toast(p.visited ? "「" + p.name + "」標記咗去過" : "「" + p.name + "」轉返未去");
+      });
+    });
+  });
+  $all("[data-edit-place]").forEach(function(b){
+    b.addEventListener("click", function(){
+      var p = findPlace(b.getAttribute("data-edit-place"));
+      if (p) openEditor(p);
+    });
+  });
+  $all("[data-delete-place]").forEach(function(b){
+    b.addEventListener("click", function(){
+      var p = findPlace(b.getAttribute("data-delete-place"));
+      if (p) askDeletePlace(p, function(){ renderMainList(); });
+    });
+  });
+}
+
+function askDeletePlace(p, after){
+  confirmModal("真係要刪「" + p.name + "」？", "刪咗就冇得返轉頭㗎。", "係呀，刪呀", function(){
+    deletePlace(p).then(function(){
+      toast("已刪走「" + p.name + "」");
+      if (after) after();
+    }).catch(function(e){ toast("刪除唔到：" + (e.message || e)); });
+  });
+}
+function deletePlace(p){
+  return state.sb.from("places").delete().eq("id", p.id).then(function(res){
+    if (res.error) throw res.error;
+    state.places = state.places.filter(function(x){ return x.id !== p.id; });
+    if (p.previewPath)
+      state.sb.storage.from("previews").remove([p.previewPath]).then(function(){}, function(){});
+  });
+}
+/* ================= 全屏頁（sheet）堆疊 ================= */
+var sheetStack = [];
+function openSheet(renderFn){
+  sheetStack.push(renderFn);
+  drawSheet();
+}
+function closeSheet(){
+  sheetStack.pop();
+  if (sheetStack.length) drawSheet();
+  else $("#sheet").innerHTML = "";
+}
+function redrawSheet(){ if (sheetStack.length) drawSheet(true); }
+function drawSheet(keepScroll){
+  var el = $("#sheet");
+  var prev = el.firstElementChild;
+  var scroll = keepScroll && prev ? prev.scrollTop : 0;
+  var view = sheetStack[sheetStack.length - 1]();
+  el.innerHTML = '<div class="sheet" role="dialog"><div class="wrap" style="padding-bottom:4rem">' +
+    view.html + '</div></div>';
+  var sheetEl = el.firstElementChild;
+  if (scroll) sheetEl.scrollTop = scroll;
+  if (view.bind) view.bind(sheetEl);
+}
+function sheetHead(title){
+  return '<div class="sheet-head"><h2>' + esc(title) + '</h2>' +
+    '<button type="button" class="btn" data-close-sheet>取消</button></div>';
+}
+function bindSheetHead(root){
+  var b = $("[data-close-sheet]", root);
+  if (b) b.addEventListener("click", closeSheet);
+}
+function newUuid(){
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function(c){
+    var r = Math.random() * 16 | 0, v = c === "x" ? r : (r & 0x3 | 0x8);
+    return v.toString(16);
+  });
+}
+function dataUrlToBlob(dataUrl){
+  var parts = dataUrl.split(",");
+  var mime = (parts[0].match(/:(.*?);/) || [])[1] || "image/jpeg";
+  var bin = atob(parts[1]);
+  var arr = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type: mime });
+}
+
+/* ================= 新增／編輯地點 ================= */
+function openEditor(place){
+  var f = state.filters;
+  state.editor = {
+    placeId: place ? place.id : null,
+    existingPreviewPath: place ? place.previewPath : "",
+    form: {
+      name: place ? place.name : "",
+      scope: place ? place.scope : f.scope,
+      country: place ? place.country : (f.scope === "旅行" && f.country !== "全部" ? f.country : ""),
+      category: place ? place.category : "食",
+      city: place ? place.city : "",
+      address: place ? place.address : "",
+      phone: place ? place.phone : "",
+      openingHours: place ? place.openingHours : "",
+      tagsText: place ? place.tags.join("；") : "",
+      notes: place ? place.notes : "",
+      sourceUrl: place ? place.sourceUrl : "",
+      visited: place ? place.visited : false
+    },
+    screenshots: [], shotUrls: [], rawLines: [],
+    notice: "", error: "", previewDataUrl: null, removePreview: false,
+    ocrBusy: false, ocrPct: 0, ocrLabel: "", saving: false
+  };
+  openSheet(editorView);
+}
+
+function editorView(){
+  var ed = state.editor, form = ed.form;
+  var isEdit = !!ed.placeId;
+  var existingUrl = ed.existingPreviewPath ? state.previewUrls[ed.existingPreviewPath] : "";
+  var shownPreview = ed.previewDataUrl || (ed.removePreview ? "" : existingUrl);
+
+  var h = sheetHead(isEdit ? "編輯地點" : "新增地點");
+
+  h += '<section class="card" aria-label="截圖認字"><h3 style="margin:0">1. 掉截圖入嚟，自動認字</h3>' +
+    '<p class="muted small" style="line-height:1.65">貼 Threads / IG link，再上載有店名、地址嘅截圖。' +
+    '認字用 Tesseract 喺你部電話本地做，唔連 AI，截圖唔會送去任何地方。</p>' +
+    '<div class="field"><label for="ed-source">原 po link（可留空）</label>' +
+    '<input class="input" id="ed-source" data-field="sourceUrl" inputmode="url" ' +
+    'placeholder="https://www.instagram.com/reel/…" value="' + esc(form.sourceUrl) + '"></div>' +
+    '<div class="row">' +
+      '<label class="btn btn-soft" for="ed-shots" style="cursor:pointer">＋ 上載截圖</label>' +
+      '<input id="ed-shots" type="file" accept="image/*" multiple class="sr-only">' +
+      '<button type="button" class="btn btn-primary" id="ed-ocr" ' +
+        (ed.screenshots.length === 0 || ed.ocrBusy ? "disabled" : "") + '>' +
+        (ed.ocrBusy ? "認緊…" : "認字 prefill") + '</button>' +
+    '</div>';
+  if (ed.ocrBusy){
+    h += '<div style="margin-top:1rem" role="status"><div style="display:flex;justify-content:space-between" class="small">' +
+      '<b>' + esc(ed.ocrLabel) + '</b><b>' + ed.ocrPct + '%</b></div>' +
+      '<div class="progress" style="margin-top:.4rem"><div style="width:' + Math.max(3, ed.ocrPct) + '%"></div></div></div>';
+  }
+  if (ed.shotUrls.length){
+    h += '<div class="shots">' + ed.shotUrls.map(function(url, i){
+      return '<figure><img src="' + esc(url) + '" alt="截圖 ' + (i+1) + '">' +
+        '<figcaption><button type="button" data-crop-shot="' + i + '">裁 preview 圖</button>' +
+        '<button type="button" data-remove-shot="' + i + '" style="color:var(--danger);flex:0 0 auto;padding:.5rem .7rem">移除</button>' +
+        '</figcaption></figure>';
+    }).join("") + '</div>';
+  }
+  if (ed.notice) h += '<p class="notice" style="margin-top:1rem" role="status">' + esc(ed.notice) + '</p>';
+  if (ed.rawLines.length){
+    h += '<details style="margin-top:.75rem" open><summary style="font-weight:800;padding:.5rem 0;cursor:pointer">' +
+      '認到嘅原文（㩒一句指定做店名／地址）</summary><div style="margin-top:.5rem">' +
+      ed.rawLines.map(function(line){
+        return '<div class="rawline"><span>' + esc(line) + '</span>' +
+          '<button type="button" data-raw-name="' + esc(line) + '">店名</button>' +
+          '<button type="button" data-raw-address="' + esc(line) + '">地址</button></div>';
+      }).join("") + '</div></details>';
+  }
+  h += '</section>';
+
+  h += '<section class="card" style="margin-top:1rem" aria-label="Preview 圖"><h3 style="margin:0">2. Preview 圖</h3>' +
+    '<p class="muted small">可以喺上面截圖裁原 po 嘅相／片畫面，或者另外上載一張。圖會壓細先存去你 Supabase 嘅私人 bucket。</p>' +
+    (shownPreview
+      ? '<img src="' + esc(shownPreview) + '" alt="Preview 圖預覽" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:14px">'
+      : '<div style="width:100%;aspect-ratio:4/3;border-radius:14px;background:var(--surface-alt);display:flex;align-items:center;justify-content:center" class="muted">未有 preview 圖</div>') +
+    '<div class="row" style="margin-top:.75rem">' +
+      '<label class="btn btn-soft" for="ed-preview-file" style="cursor:pointer">上載 preview 圖</label>' +
+      '<input id="ed-preview-file" type="file" accept="image/*" class="sr-only">' +
+      (shownPreview ? '<button type="button" class="btn" id="ed-remove-preview" style="border:0;color:var(--danger)">移除 preview 圖</button>' : '') +
+    '</div></section>';
+
+  h += '<section class="card" style="margin-top:1rem" aria-label="地點資料"><h3 style="margin:0 0 1rem">3. 確認資料，唔啱就改</h3>';
+  h += '<div class="field"><label for="ed-name">店名／地點名 *</label>' +
+    '<input class="input" id="ed-name" data-field="name" placeholder="例如：香港媽媽象泰菜屋" value="' + esc(form.name) + '"></div>';
+  h += '<div class="field"><span class="flabel">香港定旅行</span><div class="seg">' +
+    ["香港","旅行"].map(function(s){
+      return '<button type="button" data-ed-scope="' + s + '" class="' + (form.scope === s ? "active" : "") + '">' + s + '</button>';
+    }).join("") + '</div></div>';
+  if (form.scope === "旅行"){
+    h += '<div class="field"><span class="flabel">國家</span><div class="row">' +
+      state.countries.map(function(c){
+        return '<button type="button" class="chip' + (form.country === c.name ? " active" : "") +
+          '" data-ed-country="' + esc(c.name) + '">' + esc(c.name) + '</button>';
+      }).join("") + '</div>' +
+      '<input class="input" data-field="country" placeholder="或者自己填新國家，例如：韓國" ' +
+      'value="' + esc(form.country) + '" style="margin-top:.6rem"></div>';
+  }
+  h += '<div class="field"><span class="flabel">分類</span><div class="row">' +
+    CATEGORIES.map(function(cat){
+      var active = form.category === cat;
+      return '<button type="button" class="chip' + (active ? " active" : "") + '" data-ed-category="' + cat + '"' +
+        (active ? ' style="background:' + CAT_COLOR[cat] + '"' : '') + '>' + cat + '</button>';
+    }).join("") + '</div></div>';
+  h += '<div style="display:grid;gap:0 1rem" class="ed-2col">' +
+    '<div class="field"><label for="ed-city">城市／地區（俾搜尋用）</label>' +
+    '<input class="input" id="ed-city" data-field="city" placeholder="大阪 / 荃灣" value="' + esc(form.city) + '"></div>' +
+    '<div class="field"><label for="ed-phone">電話</label>' +
+    '<input class="input" id="ed-phone" data-field="phone" inputmode="tel" value="' + esc(form.phone) + '"></div></div>';
+  h += '<div class="field"><label for="ed-address">地址</label>' +
+    '<input class="input" id="ed-address" data-field="address" value="' + esc(form.address) + '"></div>';
+  h += '<div class="field"><label for="ed-hours">營業時間</label>' +
+    '<input class="input" id="ed-hours" data-field="openingHours" placeholder="每日12:00開始營業" value="' + esc(form.openingHours) + '"></div>';
+  h += '<div class="field"><label for="ed-tags">Tag（用；分隔）</label>' +
+    '<input class="input" id="ed-tags" data-field="tagsText" placeholder="泰國菜；素食" value="' + esc(form.tagsText) + '"></div>';
+  h += '<div class="field"><label for="ed-notes">備註</label>' +
+    '<textarea class="input" id="ed-notes" data-field="notes" rows="3">' + esc(form.notes) + '</textarea></div>';
+  h += '<div class="field"><span class="flabel">去過未</span><div class="row">' +
+    '<button type="button" class="chip' + (!form.visited ? " active" : "") + '" data-ed-visited="0">未去</button>' +
+    '<button type="button" class="chip' + (form.visited ? " active" : "") + '" data-ed-visited="1"' +
+      (form.visited ? ' style="background:var(--sage)"' : '') + '>去過</button>' +
+    '</div></div>';
+  if (ed.error) h += '<p class="error-box" role="alert">' + esc(ed.error) + '</p>';
+  h += '<button type="button" class="btn btn-primary btn-block" id="ed-save" ' + (ed.saving ? "disabled" : "") + '>' +
+    (ed.saving ? "Save 緊…" : isEdit ? "儲存修改" : "收藏呢個地點") + '</button>';
+  h += '</section>';
+
+  return { html: h, bind: bindEditor };
+}
+
+function bindEditor(root){
+  bindSheetHead(root);
+  var ed = state.editor;
+  $all("[data-field]", root).forEach(function(inp){
+    inp.addEventListener("input", function(){
+      ed.form[inp.getAttribute("data-field")] = inp.value;
+    });
+  });
+  $all("[data-ed-scope]", root).forEach(function(b){
+    b.addEventListener("click", function(){ ed.form.scope = b.getAttribute("data-ed-scope"); redrawSheet(); });
+  });
+  $all("[data-ed-country]", root).forEach(function(b){
+    b.addEventListener("click", function(){ ed.form.country = b.getAttribute("data-ed-country"); redrawSheet(); });
+  });
+  $all("[data-ed-category]", root).forEach(function(b){
+    b.addEventListener("click", function(){ ed.form.category = b.getAttribute("data-ed-category"); redrawSheet(); });
+  });
+  $all("[data-ed-visited]", root).forEach(function(b){
+    b.addEventListener("click", function(){ ed.form.visited = b.getAttribute("data-ed-visited") === "1"; redrawSheet(); });
+  });
+  $all("[data-raw-name]", root).forEach(function(b){
+    b.addEventListener("click", function(){ ed.form.name = b.getAttribute("data-raw-name"); redrawSheet(); });
+  });
+  $all("[data-raw-address]", root).forEach(function(b){
+    b.addEventListener("click", function(){ ed.form.address = b.getAttribute("data-raw-address"); redrawSheet(); });
+  });
+  $all("[data-remove-shot]", root).forEach(function(b){
+    b.addEventListener("click", function(){
+      var i = Number(b.getAttribute("data-remove-shot"));
+      ed.screenshots.splice(i, 1); ed.shotUrls.splice(i, 1); redrawSheet();
+    });
+  });
+  $all("[data-crop-shot]", root).forEach(function(b){
+    b.addEventListener("click", function(){
+      var i = Number(b.getAttribute("data-crop-shot"));
+      openCrop(ed.screenshots[i], ed.shotUrls[i]);
+    });
+  });
+  var shots = $("#ed-shots", root);
+  shots.addEventListener("change", function(){
+    var files = Array.prototype.slice.call(shots.files || []).filter(function(f){
+      return f.type.indexOf("image/") === 0;
+    });
+    if (!files.length) return;
+    ed.screenshots = ed.screenshots.concat(files).slice(0, 6);
+    ed.shotUrls = ed.shotUrls.concat(files.map(function(f){ return URL.createObjectURL(f); })).slice(0, 6);
+    ed.notice = "揀咗 " + files.length + " 張截圖，㩒「認字 prefill」就自動填資料。";
+    redrawSheet();
+  });
+  var ocrBtn = $("#ed-ocr", root);
+  if (ocrBtn) ocrBtn.addEventListener("click", runEditorOcr);
+  var prevFile = $("#ed-preview-file", root);
+  prevFile.addEventListener("change", function(){
+    var file = prevFile.files && prevFile.files[0];
+    if (!file) return;
+    imageToJpegDataUrl(file).then(function(url){
+      ed.previewDataUrl = url; ed.removePreview = false;
+      ed.notice = "Preview 圖換咗，save 之後就會顯示。";
+      redrawSheet();
+    }).catch(function(){ ed.error = "讀唔到呢張 preview 圖，試吓另一張。"; redrawSheet(); });
+  });
+  var rmPrev = $("#ed-remove-preview", root);
+  if (rmPrev) rmPrev.addEventListener("click", function(){
+    ed.previewDataUrl = null; ed.removePreview = true; redrawSheet();
+  });
+  $("#ed-save", root).addEventListener("click", saveEditor);
+}
+
+function runEditorOcr(){
+  var ed = state.editor;
+  if (!ed.screenshots.length || ed.ocrBusy) return;
+  ed.ocrBusy = true; ed.error = ""; ed.ocrPct = 2; ed.ocrLabel = "準備緊 OCR…";
+  redrawSheet();
+  var texts = [];
+  var chain = Promise.resolve();
+  ed.screenshots.forEach(function(file, i){
+    chain = chain.then(function(){
+      return ocrFile(file, function(pct, label){
+        ed.ocrPct = Math.round(((i + pct / 100) / ed.screenshots.length) * 100);
+        ed.ocrLabel = ed.screenshots.length > 1
+          ? "第 " + (i+1) + "/" + ed.screenshots.length + " 張：" + label : label;
+        var bar = $(".sheet .progress > div");
+        if (bar) bar.style.width = Math.max(3, ed.ocrPct) + "%";
+      }).then(function(r){ texts.push(r.text); });
+    });
+  });
+  chain.then(function(){
+    var combined = texts.join("\n");
+    var cleaned = cleanOcrText(combined);
+    var seen = {}, lines = [];
+    cleaned.split("\n").forEach(function(l){
+      l = l.trim();
+      if (l.length >= 2 && !seen[l]){ seen[l] = 1; lines.push(l); }
+    });
+    ed.rawLines = lines.slice(0, 60);
+    var pre = parseOcrText(combined);
+    var f = ed.form;
+    var fresh = !f.name.trim();
+    var fill = function(cur, next){ return cur.trim() ? cur : next; };
+    f.name = fill(f.name, pre.name);
+    if (fresh){ f.scope = pre.scope; f.category = pre.category; }
+    f.country = fresh && pre.country ? pre.country : fill(f.country, pre.country);
+    f.city = fill(f.city, pre.city);
+    f.address = fill(f.address, pre.address);
+    f.phone = fill(f.phone, pre.phone);
+    f.openingHours = fill(f.openingHours, pre.openingHours);
+    f.notes = fill(f.notes, pre.notes);
+    var existingTags = f.tagsText.split(/[；;、,，]+/).map(function(t){ return t.trim(); }).filter(Boolean);
+    var merged = existingTags.slice();
+    pre.tags.forEach(function(t){ if (merged.indexOf(t) < 0) merged.push(t); });
+    f.tagsText = merged.join("；");
+    var filled = [pre.name && "店名", pre.address && "地址", pre.phone && "電話",
+      pre.openingHours && "營業時間", pre.city && "地區"].filter(Boolean);
+    ed.notice = filled.length
+      ? "認完啦，自動填咗：" + filled.join("、") + "。唔啱嘅直接改，空白嘅自己補返。"
+      : "認完啦，但估唔到店名／地址。可以喺下面原文㩒一句指定，或者自己填。";
+    ed.ocrBusy = false; ed.ocrPct = 0; ed.ocrLabel = "";
+    redrawSheet();
+  }).catch(function(e){
+    ed.ocrBusy = false;
+    ed.error = (e && e.message) || "OCR 認唔到，唔緊要，自己填都 save 到。";
+    redrawSheet();
+  });
+}
+
+function saveEditor(){
+  var ed = state.editor, f = ed.form;
+  if (!f.name.trim()){ ed.error = "請填店名／地點名先 save 到。"; redrawSheet(); return; }
+  if (f.scope === "旅行" && !f.country.trim()){ ed.error = "旅行地點請揀或者填國家。"; redrawSheet(); return; }
+  ed.error = ""; ed.saving = true; redrawSheet();
+
+  var tags = f.tagsText.split(/[；;、,，]+/)
+    .map(function(t){ return t.replace(/^#/, "").trim(); }).filter(Boolean);
+  var uniqueTags = [];
+  tags.forEach(function(t){ if (uniqueTags.indexOf(t) < 0) uniqueTags.push(t); });
+
+  var placeId = ed.placeId || newUuid();
+  var row = placeToRow({
+    name: f.name.trim(), scope: f.scope, country: f.country.trim(),
+    category: f.category, city: f.city.trim(), address: f.address.trim(),
+    phone: f.phone.trim(), openingHours: f.openingHours.trim(),
+    tags: uniqueTags, notes: f.notes.trim(), sourceUrl: f.sourceUrl.trim(),
+    visited: f.visited
+  });
+
+  var uploadStep = Promise.resolve(null);
+  if (ed.previewDataUrl){
+    var path = state.user.id + "/" + placeId + "-" + Date.now() + ".jpg";
+    uploadStep = state.sb.storage.from("previews")
+      .upload(path, dataUrlToBlob(ed.previewDataUrl), { contentType: "image/jpeg", upsert: true })
+      .then(function(res){
+        if (res.error) throw new Error("Preview 圖上載唔到：" + res.error.message);
+        return path;
+      });
+  }
+
+  ensureCountry(f.scope === "旅行" ? f.country.trim() : "")
+    .then(function(){ return uploadStep; })
+    .then(function(newPath){
+      if (newPath) row.preview_path = newPath;
+      else if (ed.removePreview) row.preview_path = null;
+      if (ed.placeId){
+        return state.sb.from("places").update(row).eq("id", placeId).select().single();
+      }
+      row.id = placeId;
+      return state.sb.from("places").insert(row).select().single();
+    })
+    .then(function(res){
+      if (res.error) throw res.error;
+      var saved = rowToPlace(res.data);
+      var idx = state.places.findIndex(function(p){ return p.id === saved.id; });
+      if (idx >= 0) state.places[idx] = saved; else state.places.unshift(saved);
+      if (ed.existingPreviewPath && saved.previewPath !== ed.existingPreviewPath)
+        state.sb.storage.from("previews").remove([ed.existingPreviewPath]).then(function(){}, function(){});
+      closeSheet();
+      renderMainList();
+      refreshPreviewUrls();
+      toast(ed.placeId ? "已更新「" + saved.name + "」" : "已收藏「" + saved.name + "」");
+    })
+    .catch(function(e){
+      ed.saving = false;
+      ed.error = "Save 唔到：" + (e && e.message ? e.message : e);
+      redrawSheet();
+    });
+}
+
+/* ---- 裁 preview 圖 ---- */
+function openCrop(file, url){
+  var host = document.createElement("div");
+  host.className = "crop-bg";
+  host.innerHTML = '<div class="wrap" style="max-width:36rem;padding-top:1.5rem;padding-bottom:2rem">' +
+    '<h3 style="margin:0;font-size:1.1rem">拖拉框住原 po 嘅相／片畫面</h3>' +
+    '<p class="small" style="color:rgba(255,255,255,.7)">用手指喺圖上面拖一個框，框入面就係 preview 圖。</p>' +
+    '<div class="crop-box" id="crop-box"><img src="' + esc(url) + '" alt="要裁嘅截圖" draggable="false">' +
+    '<div class="crop-rect" id="crop-rect" hidden></div></div>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:.5rem;margin-top:1rem">' +
+      '<button type="button" class="btn" id="crop-cancel" style="background:rgba(255,255,255,.15);color:#fff;border:0">取消</button>' +
+      '<button type="button" class="btn" id="crop-whole" style="background:rgba(255,255,255,.15);color:#fff;border:0">用成張圖</button>' +
+      '<button type="button" class="btn btn-primary" id="crop-use" disabled>用呢個範圍</button>' +
+    '</div></div>';
+  document.body.appendChild(host);
+  var box = $("#crop-box", host), rectEl = $("#crop-rect", host), useBtn = $("#crop-use", host);
+  var start = null, rect = null;
+  function pos(e){
+    var r = box.getBoundingClientRect();
+    return {
+      x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
+      y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))
+    };
+  }
+  box.addEventListener("pointerdown", function(e){
+    box.setPointerCapture(e.pointerId);
+    start = pos(e);
+    rect = { x: start.x, y: start.y, w: 0, h: 0 };
+  });
+  box.addEventListener("pointermove", function(e){
+    if (!start) return;
+    var p = pos(e);
+    rect = {
+      x: Math.min(start.x, p.x), y: Math.min(start.y, p.y),
+      w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y)
+    };
+    rectEl.hidden = false;
+    rectEl.style.left = rect.x * 100 + "%";
+    rectEl.style.top = rect.y * 100 + "%";
+    rectEl.style.width = rect.w * 100 + "%";
+    rectEl.style.height = rect.h * 100 + "%";
+    useBtn.disabled = rect.w < 0.03 || rect.h < 0.03;
+  });
+  box.addEventListener("pointerup", function(){ start = null; });
+  function finish(region){
+    imageToJpegDataUrl(file, region).then(function(dataUrl){
+      state.editor.previewDataUrl = dataUrl;
+      state.editor.removePreview = false;
+      state.editor.notice = "裁好 preview 圖啦，save 之後就會顯示喺卡片上面。";
+      host.remove();
+      redrawSheet();
+    }).catch(function(){
+      state.editor.error = "裁唔到圖，試吓用成張圖。";
+      host.remove();
+      redrawSheet();
+    });
+  }
+  $("#crop-cancel", host).addEventListener("click", function(){ host.remove(); });
+  $("#crop-whole", host).addEventListener("click", function(){ finish(undefined); });
+  useBtn.addEventListener("click", function(){ if (rect) finish(rect); });
+}
+/* ================= OCR（Tesseract.js 本地）+ 規則 prefill =================
+   認字喺瀏覽器入面做，截圖唔會送去任何伺服器；分類係關鍵字規則，唔係 AI。 */
+var HK_DISTRICTS = ["中環","上環","西環","灣仔","銅鑼灣","天后","炮台山","北角","鰂魚涌",
+  "太古","西灣河","筲箕灣","柴灣","跑馬地","大坑","香港仔","鴨脷洲","淺水灣","赤柱",
+  "尖沙咀","佐敦","油麻地","旺角","太子","深水埗","長沙灣","石硤尾","九龍塘","樂富",
+  "黃大仙","鑽石山","九龍灣","牛頭角","觀塘","藍田","油塘","將軍澳","坑口","寶琳",
+  "調景嶺","西貢","九龍城","土瓜灣","紅磡","何文田","荃灣","葵涌","葵芳","青衣",
+  "沙田","大圍","馬鞍山","火炭","大埔","粉嶺","上水","元朗","天水圍","屯門","長洲",
+  "梅窩","大澳","東涌","愉景灣"];
+var CITY_COUNTRY = {
+  "大阪":"日本","東京":"日本","京都":"日本","名古屋":"日本","福岡":"日本","札幌":"日本",
+  "沖繩":"日本","奈良":"日本","神戶":"日本","橫濱":"日本","鎌倉":"日本","箱根":"日本",
+  "北海道":"日本","九州":"日本","四國":"日本","那霸":"日本",
+  "台北":"台灣","台中":"台灣","台南":"台灣","高雄":"台灣","花蓮":"台灣","宜蘭":"台灣",
+  "基隆":"台灣","新竹":"台灣","嘉義":"台灣","墾丁":"台灣",
+  "曼谷":"泰國","清邁":"泰國","布吉":"泰國","普吉":"泰國","芭堤雅":"泰國","華欣":"泰國","蘇梅":"泰國",
+  "首爾":"韓國","釜山":"韓國","濟州":"韓國","新加坡":"新加坡","吉隆坡":"馬來西亞","檳城":"馬來西亞",
+  "胡志明":"越南","河內":"越南","峴港":"越南","倫敦":"英國","巴黎":"法國","羅馬":"意大利",
+  "米蘭":"意大利","悉尼":"澳洲","墨爾本":"澳洲","奧克蘭":"紐西蘭","紐約":"美國",
+  "洛杉磯":"美國","三藩市":"美國","夏威夷":"美國","溫哥華":"加拿大","多倫多":"加拿大",
+  "上海":"中國","北京":"中國","深圳":"中國","廣州":"中國","成都":"中國","重慶":"中國",
+  "杭州":"中國","西安":"中國","廈門":"中國"
+};
+var COUNTRY_NAMES = ["日本","泰國","台灣","韓國","新加坡","馬來西亞","越南","英國","法國",
+  "意大利","西班牙","德國","瑞士","澳洲","紐西蘭","美國","加拿大","中國","印尼","菲律賓","印度","杜拜","土耳其"];
+
+function cleanOcrText(raw){
+  var t = String(raw || "").replace(/\r/g, "\n");
+  /* 只清行內空格，唔好食埋換行，唔係啲行會黐埋一齊 */
+  t = t.replace(/([一-鿿])[ \t]+(?=[一-鿿])/g, "$1");
+  t = t.replace(/([一-鿿])[ \t]+(?=[，。；：、）】」])/g, "$1");
+  t = t.replace(/([（【「])[ \t]+(?=[一-鿿])/g, "$1");
+  t = t.replace(/[ \t]{2,}/g, " ");
+  t = t.replace(/\n{3,}/g, "\n\n");
+  return t.trim();
+}
+function firstMatch(text, re){
+  var m = text.match(re);
+  return m && m[1] ? m[1].trim() : "";
+}
+function cleanName(raw){
+  var s = String(raw || "");
+  var parts = s.split(/@[\w.]+/);
+  s = parts[parts.length - 1] || s;
+  s = s.replace(/^[\s:：,，、\-—|]+/, "");
+  s = s.replace(/(的地址是|地址是|地址[:：]).*$/, "");
+  var chunks = s.split(/[。\n]/).filter(function(c){ return c.trim().length > 0; });
+  s = (chunks[chunks.length - 1] || s).trim();
+  return s.slice(0, 60);
+}
+
+function parseOcrText(rawText){
+  var text = cleanOcrText(rawText);
+  var flat = text.replace(/\n/g, " ");
+
+  var address = firstMatch(flat, /(?:的地址是|地址是|地址[:：])\s*([^。；;]{4,90})/);
+  if (!address){
+    var line = text.split("\n").filter(function(l){
+      return /(街|道|路|巷|里)/.test(l) && /號/.test(l) && l.length >= 8;
+    })[0];
+    if (line) address = line.trim();
+  }
+  address = address
+    .replace(/^(是|為)[:：]?\s*/, "")
+    .replace(/(前往方法|交通|點去|營業時間|查詢電話|聯絡電話|備註).*$/, "")
+    .replace(/，[^，]*$/, function(m){ return address.indexOf("號") >= 0 ? "" : m; })
+    .trim();
+
+  var phone = "";
+  var phoneRaw = firstMatch(flat, /(?:查詢電話|聯絡電話|電話|致電)[:：]?\s*(\+?[\d][\d\s-]{6,}\d)/) ||
+    firstMatch(flat, /\b([235689]\d{3}\s?\d{4})\b/);
+  if (phoneRaw){
+    var digits = phoneRaw.replace(/\D/g, "");
+    if (digits.length === 8) phone = digits.slice(0,4) + " " + digits.slice(4);
+    else if (digits.length > 8) phone = phoneRaw.trim();
+  }
+
+  var openingHours = firstMatch(flat, /營業時間[:：]?\s*([^。\n]{2,70})/)
+    .replace(/[（(]建議.*$/, "").replace(/[（(]請.*$/, "").trim();
+  var notes = firstMatch(flat, /備註[:：]?\s*([^。\n]{2,160})/).replace(/^此店/, "").trim();
+
+  var name = "";
+  var paren = flat.match(/([^\n]{2,60}?)\s*[（(]([A-Za-z][A-Za-z0-9 &.'-]{2,60})[）)]/);
+  if (paren && paren[1] && paren[2]){
+    var candidate = cleanName(paren[1]);
+    if (candidate && /[一-鿿]/.test(candidate)) name = candidate + " (" + paren[2].trim() + ")";
+  }
+  if (!name){
+    var beforeAddress = firstMatch(flat, /([^\n。]{2,60}?)的地址是/);
+    if (beforeAddress) name = cleanName(beforeAddress);
+  }
+  if (!name){
+    var labelled = firstMatch(flat, /(?:店名|餐廳名|名稱)[:：]\s*([^\n，。]{2,40})/);
+    if (labelled) name = cleanName(labelled);
+  }
+  if (!name){
+    var shopLine = text.split("\n").map(function(l){ return l.trim(); }).filter(function(l){
+      return l.length >= 3 && l.length <= 30 &&
+        /(居酒屋|餐廳|菜屋|拉麵|cafe|咖啡店|甜品店|壽司|燒肉|火鍋)/i.test(l) &&
+        !/(地址|電話|營業|備註|前往|交通)/.test(l);
+    })[0];
+    if (shopLine) name = cleanName(shopLine);
+  }
+
+  var city = "", cityCountry = "", bestIdx = Infinity;
+  var searchIn = address + " " + flat;
+  HK_DISTRICTS.forEach(function(d){
+    var idx = searchIn.indexOf(d);
+    if (idx >= 0 && idx < bestIdx){ bestIdx = idx; city = d; cityCountry = ""; }
+  });
+  Object.keys(CITY_COUNTRY).forEach(function(c){
+    var idx = searchIn.indexOf(c);
+    if (idx >= 0 && idx < bestIdx){ bestIdx = idx; city = c; cityCountry = CITY_COUNTRY[c]; }
+  });
+
+  var hkSignal = /香港/.test(flat) ||
+    (city !== "" && cityCountry === "") ||
+    (phone !== "" && phone.replace(/\D/g, "").length === 8) ||
+    /(號舖|商場地下|港鐵|地鐵站)/.test(flat);
+  var scope = "香港", country = "";
+  if (!hkSignal || cityCountry){
+    var foundCountry = cityCountry ||
+      COUNTRY_NAMES.filter(function(c){ return flat.indexOf(c) >= 0; })[0] || "";
+    if (foundCountry){ scope = "旅行"; country = foundCountry; }
+  }
+  if (scope === "香港") country = "";
+
+  var tags = [];
+  function addTag(t){ if (tags.indexOf(t) < 0) tags.push(t); }
+  if (/泰菜|泰式|泰國菜|泰式料理/.test(flat)) addTag("泰國菜");
+  if (/拉麵|沾麵/.test(flat)) addTag("拉麵");
+  if (/居酒屋/.test(flat)) addTag("居酒屋");
+  if (/cafe|咖啡/i.test(flat)) addTag("Cafe");
+  if (/甜品|蛋糕|雪糕|刨冰/.test(flat)) addTag("甜品");
+  if (/壽司|刺身|omakase/i.test(flat)) addTag("壽司");
+  if (/燒肉|烤肉|串燒|燒鳥/.test(flat)) addTag("燒肉");
+  if (/火鍋|打邊爐/.test(flat)) addTag("火鍋");
+  if (/素食|素菜|vegan/i.test(flat)) addTag("素食");
+  if (/麵包|烘焙|bakery/i.test(flat)) addTag("麵包");
+  if (/酒吧|bar\b|cocktail/i.test(flat)) addTag("酒吧");
+  if (/溫泉/.test(flat)) addTag("溫泉");
+  if (/夜市/.test(flat)) addTag("夜市");
+
+  function score(re){
+    var m = flat.match(new RegExp(re.source, "gi"));
+    return m ? m.length : 0;
+  }
+  var scores = {
+    "食": score(/餐廳|菜屋|泰菜|泰式|拉麵|居酒屋|cafe|咖啡|甜品|壽司|燒肉|火鍋|小食|食評|菜式|美食|外賣|早餐|午餐|晚餐|brunch/i),
+    "玩": score(/景點|公園|博物館|神社|寺廟|海灘|沙灘|溫泉|樂園|水族館|動物園|展覽|打卡|行山|纜車|觀景/),
+    "買": score(/購物|手信|百貨|藥妝|買嘢|選物|市集|outlet|免稅/i),
+    "其他": 0
+  };
+  /* 「商場」多數只係地址一部分，唔好因為咁將餐廳變買；淨係冇其他線索先計 */
+  if (scores["食"] === 0 && scores["玩"] === 0 && /商場|購物中心/.test(flat)) scores["買"] += 1;
+  var category = "其他", best = 0;
+  CATEGORIES.forEach(function(k){
+    if (scores[k] > best){ best = scores[k]; category = k; }
+  });
+
+  return { name: name, scope: scope, country: country, category: category,
+    city: city, address: address, phone: phone, openingHours: openingHours,
+    tags: tags, notes: notes };
+}
+
+var tesseractPromise = null;
+function loadTesseract(){
+  if (tesseractPromise) return tesseractPromise;
+  tesseractPromise = new Promise(function(resolve, reject){
+    if (window.Tesseract){ resolve(window.Tesseract); return; }
+    var script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    script.async = true;
+    script.onload = function(){
+      if (window.Tesseract) resolve(window.Tesseract);
+      else { tesseractPromise = null; reject(new Error("OCR 載入失敗")); }
+    };
+    script.onerror = function(){
+      tesseractPromise = null;
+      reject(new Error("OCR 載入失敗，請檢查網絡再試"));
+    };
+    document.head.appendChild(script);
+  });
+  return tesseractPromise;
+}
+function loadImageFile(file){
+  return new Promise(function(resolve, reject){
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function(){ URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = function(){ URL.revokeObjectURL(url); reject(new Error("讀唔到呢張圖")); };
+    img.src = url;
+  });
+}
+function preprocessImage(img, invert){
+  var maxW = 1400;
+  var scale = img.width > maxW ? maxW / img.width : img.width < 900 ? 1.4 : 1;
+  var canvas = document.createElement("canvas");
+  canvas.width = Math.round(img.width * scale);
+  canvas.height = Math.round(img.height * scale);
+  var ctx = canvas.getContext("2d");
+  if (!ctx) return { canvas: canvas, dark: false };
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  var data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  var d = data.data, lumSum = 0, samples = 0, i;
+  for (i = 0; i < d.length; i += 64){
+    lumSum += 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+    samples++;
+  }
+  var dark = samples > 0 && lumSum / samples < 110;
+  var contrast = 1.4;
+  for (i = 0; i < d.length; i += 4){
+    var gray = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+    if (invert) gray = 255 - gray;
+    var adj = Math.max(0, Math.min(255, (gray - 128) * contrast + 140));
+    d[i] = adj; d[i+1] = adj; d[i+2] = adj;
+  }
+  ctx.putImageData(data, 0, 0);
+  return { canvas: canvas, dark: dark };
+}
+function ocrFile(file, onProgress){
+  return loadTesseract().then(function(tesseract){
+    return loadImageFile(file).then(function(img){
+      var probe = preprocessImage(img, false);
+      var first = probe.dark ? preprocessImage(img, true) : probe;
+      function run(canvas, base, span){
+        return tesseract.recognize(canvas, "eng+chi_tra", {
+          logger: function(m){
+            if (m.status === "recognizing text")
+              onProgress(Math.round(base + m.progress * span), "認緊截圖文字…");
+            else if (m.status.indexOf("loading") >= 0 || m.status.indexOf("initializing") >= 0)
+              onProgress(base, "載入緊中文 OCR（第一次會耐啲）…");
+          }
+        }).then(function(r){ return r.data; });
+      }
+      return run(first.canvas, 5, 80).then(function(best){
+        var cleanedLen = cleanOcrText(best.text).replace(/\s/g, "").length;
+        if (best.confidence >= 55 && cleanedLen >= 25){
+          onProgress(100, "認完啦");
+          return { text: best.text, confidence: best.confidence };
+        }
+        onProgress(88, "第一轉唔太清，試吓反色再認…");
+        var second = preprocessImage(img, !probe.dark);
+        return run(second.canvas, 88, 10).then(function(alt){
+          var altLen = cleanOcrText(alt.text).replace(/\s/g, "").length;
+          if (alt.confidence > best.confidence || altLen > cleanedLen * 1.3) best = alt;
+          onProgress(100, "認完啦");
+          return { text: best.text, confidence: best.confidence };
+        });
+      });
+    });
+  });
+}
+function imageToJpegDataUrl(file, region){
+  return loadImageFile(file).then(function(img){
+    var sx = region ? region.x * img.width : 0;
+    var sy = region ? region.y * img.height : 0;
+    var sw = region ? Math.max(10, region.w * img.width) : img.width;
+    var sh = region ? Math.max(10, region.h * img.height) : img.height;
+    var scale = Math.min(1, 900 / Math.max(sw, sh));
+    var canvas = document.createElement("canvas");
+    canvas.width = Math.round(sw * scale);
+    canvas.height = Math.round(sh * scale);
+    var ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("整唔到 preview 圖");
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.85);
+  });
+}
+/* ================= 檢查執咗未（只用 Google Places，唔用 AI） ================= */
+function openCheck(){
+  if (!state.check){
+    state.check = {
+      mode: "current",
+      catScope: state.filters.scope,
+      catCountry: state.filters.country,
+      catCategory: state.filters.category,
+      includeRecent: false,
+      running: false, cancel: false, done: 0, total: 0,
+      currentName: "", results: [], finished: false
+    };
+  }
+  openSheet(checkView);
+}
+function isRecentCheck(p){
+  if (!p.lastCheckedAt) return false;
+  var t = new Date(p.lastCheckedAt).getTime();
+  return !isNaN(t) && Date.now() - t < 7 * 24 * 3600 * 1000;
+}
+function checkTargets(){
+  var c = state.check, list;
+  if (c.mode === "all") list = state.places.filter(function(p){ return !p.visited; });
+  else if (c.mode === "category"){
+    list = state.places.filter(function(p){
+      return !p.visited && p.scope === c.catScope &&
+        (c.catScope !== "旅行" || c.catCountry === "全部" || p.country === c.catCountry) &&
+        (c.catCategory === "全部" || p.category === c.catCategory);
+    });
+  } else {
+    list = filteredPlaces().filter(function(p){ return !p.visited; });
+  }
+  var skipped = 0;
+  if (!c.includeRecent){
+    var before = list.length;
+    list = list.filter(function(p){ return !isRecentCheck(p); });
+    skipped = before - list.length;
+  }
+  return { targets: list, skipped: skipped };
+}
+function statusGroup(status){
+  if (status === "CLOSED_PERMANENTLY") return "closed";
+  if (status === "CLOSED_TEMPORARILY") return "temp";
+  if (status === "OPERATIONAL") return "open";
+  return "unknown";
+}
+function statusLabel(status){
+  if (status === "CLOSED_PERMANENTLY") return "疑似永久結業";
+  if (status === "CLOSED_TEMPORARILY") return "暫停營業";
+  if (status === "OPERATIONAL") return "營業中";
+  return "狀態不明";
+}
+
+function checkView(){
+  var c = state.check;
+  var t = checkTargets();
+  var h = sheetHead("檢查執咗未");
+  h += '<p class="muted" style="line-height:1.7;margin-top:0">逐間用店名加地址去 <b>Google Places</b> 對返營業狀態' +
+    '（營業中／暫停營業／永久結業），唔用 AI，唔上網搜尋。結果俾你逐個確認，<b>永遠唔會自動刪</b>。' +
+    'Google 資料唔係百分百準，移除之前最好㩒 Google Maps 連結核實一次。</p>';
+
+  if (!state.config.google){
+    h += '<div class="card"><h3 style="margin:0 0 .5rem">未填 Google Places API key</h3>' +
+      '<p class="muted small" style="line-height:1.7">呢個功能要用你自己嘅 Google Places API key。' +
+      '跟設定指南喺 Google Cloud 開 Places API (New)、整條受限制嘅 key，再喺設定填返入嚟。' +
+      '每月有免費額度，你一個月查一次、幾百間都用唔晒。</p>' +
+      '<div class="row"><button type="button" class="btn btn-primary" data-check-guide>睇設定指南</button>' +
+      '<button type="button" class="btn" data-check-settings>去設定填 key</button></div></div>';
+    return { html: h, bind: bindCheck };
+  }
+
+  h += '<section class="card"><h3 style="margin:0 0 .75rem">查邊啲？（只查未去嘅）</h3>' +
+    '<div class="row" role="radiogroup" aria-label="檢查範圍">' +
+    [["current","目前列表"],["category","指定分類"],["all","全部未去"]].map(function(pair){
+      return '<button type="button" class="chip' + (c.mode === pair[0] ? " active" : "") +
+        '" data-check-mode="' + pair[0] + '">' + pair[1] + '</button>';
+    }).join("") + '</div>';
+
+  if (c.mode === "category"){
+    h += '<div style="display:grid;gap:.75rem;margin-top:1rem">' +
+      '<div class="seg">' + ["香港","旅行"].map(function(s){
+        return '<button type="button" data-check-catscope="' + s + '" class="' +
+          (c.catScope === s ? "active" : "") + '">' + s + '</button>';
+      }).join("") + '</div>';
+    if (c.catScope === "旅行"){
+      h += '<div class="row">' +
+        ['全部'].concat(state.countries.map(function(x){ return x.name; })).map(function(name){
+          return '<button type="button" class="chip' + (c.catCountry === name ? " active" : "") +
+            '" data-check-catcountry="' + esc(name) + '">' + esc(name === "全部" ? "全部國家" : name) + '</button>';
+        }).join("") + '</div>';
+    }
+    h += '<div class="row">' +
+      ['全部'].concat(CATEGORIES).map(function(cat){
+        var active = c.catCategory === cat;
+        return '<button type="button" class="chip' + (active ? " active" : "") +
+          '" data-check-catcategory="' + cat + '"' +
+          (active && CAT_COLOR[cat] ? ' style="background:' + CAT_COLOR[cat] + '"' : '') + '>' +
+          (cat === "全部" ? "全部分類" : cat) + '</button>';
+      }).join("") + '</div></div>';
+  }
+
+  h += '<label class="checkrow" style="margin-top:.75rem">' +
+    '<input type="checkbox" id="check-include-recent" ' + (c.includeRecent ? "checked" : "") + '>' +
+    '<span>包括最近 7 日查過嘅（預設跳過，慳 API 次數）</span></label>';
+  h += '<p class="muted small" style="margin:.5rem 0 1rem">今次會查 <b>' + t.targets.length + '</b> 間' +
+    (t.skipped ? '，跳過最近查過嘅 ' + t.skipped + ' 間' : '') + '。</p>';
+
+  if (c.running){
+    h += '<div role="status"><div style="display:flex;justify-content:space-between" class="small">' +
+      '<b id="check-progress-label">查緊「' + esc(c.currentName) + '」…</b>' +
+      '<b id="check-progress-count">' + c.done + ' / ' + c.total + '</b></div>' +
+      '<div class="progress" style="margin-top:.4rem"><div id="check-progress-bar" style="width:' +
+      (c.total ? Math.round(c.done / c.total * 100) : 0) + '%"></div></div></div>' +
+      '<button type="button" class="btn btn-block" id="check-cancel" style="margin-top:1rem">停，唔查住</button>';
+  } else {
+    h += '<button type="button" class="btn btn-primary btn-block" id="check-start" ' +
+      (t.targets.length === 0 ? "disabled" : "") + '>開始檢查</button>';
+    if (t.targets.length === 0)
+      h += '<p class="muted small" style="text-align:center;margin:.6rem 0 0">呢個範圍冇要查嘅地點。</p>';
+  }
+  h += '</section>';
+
+  if (c.results.length){
+    var visible = c.results.filter(function(r){ return !r.dismissed; });
+    h += '<p class="muted small" style="margin:1.25rem 0 0">' +
+      (c.finished ? "查完啦。" : "查到嘅結果：") +
+      '疑似結業同暫停營業嘅，核實完先㩒「移除」；唔肯定就㩒「保留」。' +
+      '只會記低 Google Place ID 同檢查日期，唔會長存 Google 嘅狀態資料。</p>';
+    var groups = [
+      ["closed", "疑似永久結業", "var(--danger)"],
+      ["temp", "暫停營業", "#b7791f"],
+      ["unknown", "查唔到／需要你揀", "var(--dim)"],
+      ["open", "營業中，未見異常", "var(--sage)"]
+    ];
+    groups.forEach(function(g){
+      var items = visible.filter(function(r){ return r.group === g[0]; });
+      if (!items.length) return;
+      h += '<section class="result-group"><h3 style="color:' + g[2] + '">' + g[1] +
+        '（' + items.length + '）</h3>' +
+        items.map(function(r){ return resultHtml(r); }).join("") + '</section>';
+    });
+    if (!visible.length)
+      h += '<p class="notice" style="margin-top:1rem">全部處理晒啦。</p>';
+  }
+  return { html: h, bind: bindCheck };
+}
+
+function resultHtml(r){
+  var h = '<article class="card" style="margin-bottom:.75rem;padding:1rem">' +
+    '<div style="display:flex;justify-content:space-between;gap:.5rem;align-items:flex-start">' +
+    '<b style="min-width:0">' + esc(r.placeName) + '</b>' +
+    '<span class="tiny muted" style="flex-shrink:0">' + esc(r.path) + '</span></div>';
+  if (r.error){
+    h += '<p class="small" style="color:var(--danger);margin:.5rem 0 0">' + esc(r.error) + '</p>';
+  } else if (r.ambiguous){
+    h += '<p class="small muted" style="margin:.5rem 0 0">Google 搵到幾間好似嘅，唔肯定邊間先係你收藏嗰間。揀啱分店之後會記低，之後再查就唔使再估。</p>';
+    r.candidates.forEach(function(cand, i){
+      h += '<div class="candidate"><b class="small">' + esc(cand.name) + '</b>' +
+        '<p class="tiny muted" style="margin:.25rem 0">' + esc(cand.address) + '</p>' +
+        '<p class="tiny" style="margin:.25rem 0"><b>' + esc(statusLabel(cand.status)) + '</b>' +
+        (cand.mapsUri ? ' · <a href="' + esc(cand.mapsUri) + '" target="_blank" rel="noreferrer">Google Maps</a>' : '') + '</p>' +
+        '<button type="button" class="btn btn-soft" style="padding:.4rem 1rem;margin-top:.4rem" ' +
+        'data-pick-candidate="' + esc(r.placeId) + '|' + i + '">係呢間分店</button></div>';
+    });
+  } else if (r.matched){
+    h += '<p class="small muted" style="margin:.5rem 0 0">Google：' + esc(r.matched.name) +
+      (r.matched.address ? '<br>' + esc(r.matched.address) : '') + '</p>' +
+      '<p class="small" style="margin:.4rem 0 0"><b>' + esc(statusLabel(r.matched.status)) + '</b>' +
+      (r.matched.mapsUri ? ' · <a href="' + esc(r.matched.mapsUri) + '" target="_blank" rel="noreferrer">喺 Google Maps 核實</a>' : '') + '</p>';
+  } else {
+    h += '<p class="small muted" style="margin:.5rem 0 0">Google Places 搵唔到對應記錄。' +
+      '可能係店名／地址寫法唔同，或者已經冇咗。唔肯定就保留，或者編輯補返地址再查。</p>';
+  }
+  h += '<div class="row" style="margin-top:.8rem">' +
+    '<button type="button" class="btn" style="padding:.45rem 1.1rem" data-result-keep="' + esc(r.placeId) + '">保留</button>' +
+    '<button type="button" class="btn" style="padding:.45rem 1.1rem;color:var(--danger)" data-result-remove="' + esc(r.placeId) + '">移除</button>' +
+    '</div></article>';
+  return h;
+}
+
+function bindCheck(root){
+  bindSheetHead(root);
+  var c = state.check;
+  var guide = $("[data-check-guide]", root);
+  if (guide) guide.addEventListener("click", openGuide);
+  var settings = $("[data-check-settings]", root);
+  if (settings) settings.addEventListener("click", openSettings);
+  $all("[data-check-mode]", root).forEach(function(b){
+    b.addEventListener("click", function(){ c.mode = b.getAttribute("data-check-mode"); redrawSheet(); });
+  });
+  $all("[data-check-catscope]", root).forEach(function(b){
+    b.addEventListener("click", function(){ c.catScope = b.getAttribute("data-check-catscope"); redrawSheet(); });
+  });
+  $all("[data-check-catcountry]", root).forEach(function(b){
+    b.addEventListener("click", function(){ c.catCountry = b.getAttribute("data-check-catcountry"); redrawSheet(); });
+  });
+  $all("[data-check-catcategory]", root).forEach(function(b){
+    b.addEventListener("click", function(){ c.catCategory = b.getAttribute("data-check-catcategory"); redrawSheet(); });
+  });
+  var inc = $("#check-include-recent", root);
+  if (inc) inc.addEventListener("change", function(){ c.includeRecent = inc.checked; redrawSheet(); });
+  var start = $("#check-start", root);
+  if (start) start.addEventListener("click", runCheck);
+  var cancel = $("#check-cancel", root);
+  if (cancel) cancel.addEventListener("click", function(){
+    c.cancel = true;
+    cancel.disabled = true; cancel.textContent = "停緊…";
+  });
+  $all("[data-result-keep]", root).forEach(function(b){
+    b.addEventListener("click", function(){
+      var r = c.results.filter(function(x){ return x.placeId === b.getAttribute("data-result-keep"); })[0];
+      if (r) r.dismissed = true;
+      redrawSheet();
+    });
+  });
+  $all("[data-result-remove]", root).forEach(function(b){
+    b.addEventListener("click", function(){
+      var p = findPlace(b.getAttribute("data-result-remove"));
+      if (!p) return;
+      askDeletePlace(p, function(){
+        var r = c.results.filter(function(x){ return x.placeId === p.id; })[0];
+        if (r) r.dismissed = true;
+        renderMainList();
+        redrawSheet();
+      });
+    });
+  });
+  $all("[data-pick-candidate]", root).forEach(function(b){
+    b.addEventListener("click", function(){
+      var parts = b.getAttribute("data-pick-candidate").split("|");
+      var r = c.results.filter(function(x){ return x.placeId === parts[0]; })[0];
+      if (!r) return;
+      var cand = r.candidates[Number(parts[1])];
+      if (!cand) return;
+      var p = findPlace(r.placeId);
+      r.matched = cand; r.ambiguous = false; r.candidates = [];
+      r.group = statusGroup(cand.status);
+      if (p) persistCheck(p, cand.id, true);
+      toast("記低咗分店，之後查就直接對呢間");
+      redrawSheet();
+    });
+  });
+}
+
+/* ---- Google Places API (New) ---- */
+function googleError(status, data){
+  var msg = data && data.error && data.error.message ? data.error.message : "";
+  if (status === 429 || /quota|rate/i.test(msg))
+    return new Error("Google API 用量到上限（quota），遲啲再查，或者去 Google Cloud 調高上限。");
+  if (status === 400 || status === 403)
+    return new Error("Google API key 唔啱，或者未開 Places API (New)，或者 key 嘅網站限制唔包括呢個網址。跟設定指南檢查一次。" +
+      (msg ? "（" + msg + "）" : ""));
+  return new Error("Google Places 出錯（" + status + "）" + (msg ? "：" + msg : ""));
+}
+function placesDetails(placeId){
+  return fetch("https://places.googleapis.com/v1/places/" + encodeURIComponent(placeId) +
+      "?languageCode=zh-Hant", {
+    headers: {
+      "X-Goog-Api-Key": state.config.google,
+      "X-Goog-FieldMask": "id,displayName,formattedAddress,businessStatus,googleMapsUri"
+    }
+  }).then(function(res){
+    return res.json().catch(function(){ return {}; }).then(function(data){
+      if (!res.ok) throw googleError(res.status, data);
+      return toCandidate(data);
+    });
+  });
+}
+var REGION_CODE = { "香港":"HK", "日本":"JP", "台灣":"TW", "泰國":"TH", "韓國":"KR",
+  "新加坡":"SG", "馬來西亞":"MY", "越南":"VN", "英國":"GB", "法國":"FR", "意大利":"IT",
+  "澳洲":"AU", "紐西蘭":"NZ", "美國":"US", "加拿大":"CA", "中國":"CN" };
+function placesSearchText(place){
+  var query = [place.name, place.address, place.city,
+    place.scope === "旅行" ? place.country : "香港"].filter(Boolean).join(" ");
+  var body = { textQuery: query, languageCode: "zh-Hant", maxResultCount: 5 };
+  var region = place.scope === "香港" ? "HK" : REGION_CODE[place.country];
+  if (region) body.regionCode = region;
+  return fetch("https://places.googleapis.com/v1/places:searchText", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": state.config.google,
+      "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.businessStatus,places.googleMapsUri"
+    },
+    body: JSON.stringify(body)
+  }).then(function(res){
+    return res.json().catch(function(){ return {}; }).then(function(data){
+      if (!res.ok) throw googleError(res.status, data);
+      return (data.places || []).map(toCandidate);
+    });
+  });
+}
+function toCandidate(d){
+  return {
+    id: d.id || "",
+    name: d.displayName && d.displayName.text ? d.displayName.text : "",
+    address: d.formattedAddress || "",
+    status: d.businessStatus || "",
+    mapsUri: d.googleMapsUri || ""
+  };
+}
+function normText(s){
+  return String(s || "").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
+}
+function diceScore(a, b){
+  a = normText(a); b = normText(b);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return a.indexOf(b) >= 0 || b.indexOf(a) >= 0 ? 0.6 : 0;
+  var grams = {}, i, g;
+  for (i = 0; i < a.length - 1; i++){ g = a.substr(i, 2); grams[g] = (grams[g] || 0) + 1; }
+  var hits = 0;
+  for (i = 0; i < b.length - 1; i++){
+    g = b.substr(i, 2);
+    if (grams[g] > 0){ hits++; grams[g]--; }
+  }
+  var dice = 2 * hits / (a.length - 1 + b.length - 1);
+  if (a.indexOf(b) >= 0 || b.indexOf(a) >= 0) dice = Math.max(dice, 0.75);
+  return dice;
+}
+function candidateScore(place, cand){
+  var plainName = place.name.replace(/[（(][^）)]*[）)]/g, "").trim();
+  var nameScore = Math.max(diceScore(plainName, cand.name), diceScore(place.name, cand.name));
+  if (!place.address) return nameScore;
+  var addrScore = diceScore(place.address, cand.address);
+  return nameScore * 0.7 + addrScore * 0.3;
+}
+function persistCheck(place, googleId, setChecked){
+  var patch = {};
+  if (googleId) patch.google_place_id = googleId;
+  if (setChecked) patch.last_checked_at = new Date().toISOString();
+  if (!Object.keys(patch).length) return Promise.resolve();
+  return state.sb.from("places").update(patch).eq("id", place.id).then(function(res){
+    if (res.error) return;
+    if (googleId) place.googlePlaceId = googleId;
+    if (setChecked) place.lastCheckedAt = patch.last_checked_at;
+  }).catch(function(){});
+}
+
+function checkOnePlace(place){
+  var base = { placeId: place.id, placeName: place.name, path: pathLabel(place),
+    group: "unknown", matched: null, candidates: [], ambiguous: false,
+    error: "", dismissed: false };
+  var searchFlow = function(){
+    return placesSearchText(place).then(function(candidates){
+      if (!candidates.length){
+        persistCheck(place, null, true);
+        return base;
+      }
+      var scored = candidates.map(function(cand){
+        return { cand: cand, score: candidateScore(place, cand) };
+      }).sort(function(a, b){ return b.score - a.score; });
+      var top = scored[0], second = scored[1];
+      if (top.score < 0.35){
+        persistCheck(place, null, true);
+        return base;
+      }
+      if (second && second.score >= 0.35 && top.score - second.score < 0.12 &&
+          normText(top.cand.address) !== normText(second.cand.address)){
+        base.ambiguous = true;
+        base.candidates = scored.slice(0, 3).map(function(s){ return s.cand; });
+        return base;
+      }
+      base.matched = top.cand;
+      base.group = statusGroup(top.cand.status);
+      persistCheck(place, top.cand.id, true);
+      return base;
+    });
+  };
+  if (place.googlePlaceId){
+    return placesDetails(place.googlePlaceId).then(function(cand){
+      base.matched = cand;
+      base.group = statusGroup(cand.status);
+      persistCheck(place, cand.id || place.googlePlaceId, true);
+      return base;
+    }).catch(function(e){
+      /* 記低嘅 ID 失效就重新搜尋一次；key／quota 問題就直接報錯 */
+      if (/API key|quota|上限/.test(e.message)) throw e;
+      return searchFlow();
+    });
+  }
+  return searchFlow();
+}
+
+function runCheck(){
+  var c = state.check;
+  var targets = checkTargets().targets;
+  if (!targets.length || c.running) return;
+  c.running = true; c.cancel = false; c.finished = false;
+  c.done = 0; c.total = targets.length; c.results = []; c.currentName = "";
+  redrawSheet();
+
+  var i = 0;
+  function step(){
+    if (c.cancel || i >= targets.length){
+      c.running = false; c.finished = true; c.currentName = "";
+      renderMainList();
+      redrawSheet();
+      toast(c.cancel ? "停咗檢查，查到嘅結果喺下面" : "檢查完成，結果喺下面逐個確認啦");
+      return;
+    }
+    var place = targets[i];
+    c.currentName = place.name;
+    var label = $("#check-progress-label"), count = $("#check-progress-count"),
+        bar = $("#check-progress-bar");
+    if (label) label.textContent = "查緊「" + place.name + "」…";
+    if (count) count.textContent = c.done + " / " + c.total;
+    if (bar) bar.style.width = Math.round(c.done / c.total * 100) + "%";
+
+    checkOnePlace(place).then(function(result){
+      c.results.push(result);
+    }).catch(function(e){
+      c.results.push({ placeId: place.id, placeName: place.name, path: pathLabel(place),
+        group: "unknown", matched: null, candidates: [], ambiguous: false,
+        error: (e && e.message) || "查唔到，請再試一次", dismissed: false });
+    }).then(function(){
+      i++; c.done = i;
+      setTimeout(step, 250);
+    });
+  }
+  step();
+}
+/* ================= 設定 ================= */
+function openSettings(){ openSheet(settingsView); }
+function settingsView(){
+  var h = sheetHead("設定");
+  h += '<div class="row"><button type="button" class="btn btn-soft" data-settings-guide>設定指南（設定密碼、匯入同 Google key）</button></div>';
+  h += configFormHtml("連接設定（存喺呢部裝置）");
+
+  if (state.user){
+    h += '<section class="card" style="margin-top:1.25rem"><h3 style="margin:0 0 .5rem">登入</h3>' +
+      '<p class="muted small" style="margin:0 0 1rem;line-height:1.7">已登入。呢個網站淨係用共用密碼，' +
+      '唔使記 email；朋友入同一個密碼就睇到同一份 list。' +
+      '<br>資料存喺你自己嘅 Supabase，唔經任何 AI。</p>' +
+      '<button type="button" class="btn" id="settings-signout">登出</button></section>';
+
+    h += '<section class="card" style="margin-top:1.25rem"><h3 style="margin:0 0 .5rem">備份</h3>' +
+      '<p class="muted small" style="line-height:1.7;margin:0 0 1rem">匯出全部地點同國家做 JSON 檔自己保管；' +
+      '換 Supabase project 或者唔小心刪咗，匯入返就得（preview 圖唔包喺 JSON 入面，圖喺你 Supabase Storage）。</p>' +
+      '<div class="row">' +
+      '<button type="button" class="btn btn-soft" id="settings-export">匯出備份 JSON</button>' +
+      '<label class="btn" for="settings-import-file" style="cursor:pointer">匯入 JSON</label>' +
+      '<input id="settings-import-file" type="file" accept="application/json,.json" class="sr-only">' +
+      '</div><p class="small" id="settings-import-msg" style="margin:.75rem 0 0"></p></section>';
+
+    h += '<section class="card" style="margin-top:1.25rem"><h3 style="margin:0 0 .5rem">搬舊收藏過嚟</h3>' +
+      '<p class="muted small" style="line-height:1.7;margin:0 0 1rem">一㩒匯入之前 preview 版嗰兩個地點' +
+      '（香港媽媽象泰菜屋、炭火焼専門の居酒屋串角）。已經有同名同地址嘅會跳過，唔會重複。' +
+      'Preview 圖之後喺編輯入面自己補返。</p>' +
+      '<button type="button" class="btn btn-primary" id="settings-import-two">匯入現有兩個地點</button>' +
+      '<p class="small" id="settings-import-two-msg" style="margin:.75rem 0 0"></p></section>';
+  } else {
+    h += '<p class="notice" style="margin-top:1.25rem">登入之後，呢度會有備份匯出／匯入，同埋一㩒匯入舊收藏。</p>';
+  }
+
+  h += '<section class="card" style="margin-top:1.25rem"><h3 style="margin:0 0 .5rem">清除呢部裝置嘅設定</h3>' +
+    '<p class="muted small" style="line-height:1.7;margin:0 0 1rem">刪走存喺呢部裝置嘅覆寫設定、Google key 同登入狀態，' +
+    'Supabase 連接會回復預填值。你 Supabase 入面嘅資料唔會受影響，之後登入返就拎得返。</p>' +
+    '<button type="button" class="btn" id="settings-clear" style="color:var(--danger)">清除設定</button></section>';
+
+  return { html: h, bind: bindSettings };
+}
+function bindSettings(root){
+  bindSheetHead(root);
+  bindConfigForm(root);
+  var guide = $("[data-settings-guide]", root);
+  if (guide) guide.addEventListener("click", openGuide);
+  var signout = $("#settings-signout", root);
+  if (signout) signout.addEventListener("click", function(){
+    state.sb.auth.signOut().then(function(){
+      state.user = null; state.places = []; state.countries = [];
+      sheetStack = []; $("#sheet").innerHTML = "";
+      render();
+      toast("登出咗");
+    });
+  });
+  var exp = $("#settings-export", root);
+  if (exp) exp.addEventListener("click", exportBackup);
+  var imp = $("#settings-import-file", root);
+  if (imp) imp.addEventListener("change", function(){
+    var file = imp.files && imp.files[0];
+    if (file) importBackup(file);
+  });
+  var two = $("#settings-import-two", root);
+  if (two) two.addEventListener("click", importTwoPlaces);
+  var clear = $("#settings-clear", root);
+  if (clear) clear.addEventListener("click", function(){
+    confirmModal("清除呢部裝置嘅設定？", "覆寫設定、Google key 同登入狀態會刪走，Supabase 連接回復預填；Supabase 入面嘅資料唔受影響。", "係呀，清除", function(){
+      var finish = function(){
+        localStorage.removeItem(CFG_KEYS.url);
+        localStorage.removeItem(CFG_KEYS.anon);
+        localStorage.removeItem(CFG_KEYS.google);
+        state.config = { url: DEFAULT_CONFIG.url, anon: DEFAULT_CONFIG.anon, google: "" };
+        state.user = null; state.places = []; state.countries = [];
+        sheetStack = []; $("#sheet").innerHTML = "";
+        initSupabase();
+        toast("設定清除咗，Supabase 連接回復預填");
+      };
+      if (state.sb) state.sb.auth.signOut().then(finish, finish);
+      else finish();
+    });
+  });
+}
+
+function exportBackup(){
+  var data = {
+    exportedAt: new Date().toISOString(),
+    countries: state.countries.map(function(c){ return c.name; }),
+    places: state.places.map(function(p){
+      return { name: p.name, scope: p.scope, country: p.country, category: p.category,
+        city: p.city, address: p.address, phone: p.phone, openingHours: p.openingHours,
+        tags: p.tags, notes: p.notes, sourceUrl: p.sourceUrl, visited: p.visited,
+        googlePlaceId: p.googlePlaceId, lastCheckedAt: p.lastCheckedAt };
+    })
+  };
+  var blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "想去地點收藏備份-" + fmtDate(new Date().toISOString()) + ".json";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 2000);
+  toast("備份下載咗");
+}
+
+function importPlacesList(list, countryNames, msgEl){
+  var existing = {};
+  state.places.forEach(function(p){ existing[p.name + "|" + p.address] = 1; });
+  var toInsert = list.filter(function(p){
+    return p && p.name && !existing[p.name + "|" + (p.address || "")];
+  });
+  var skipped = list.length - toInsert.length;
+  var countryChain = Promise.resolve();
+  (countryNames || []).forEach(function(name){
+    countryChain = countryChain.then(function(){ return ensureCountry(name); });
+  });
+  toInsert.forEach(function(p){
+    if (p.scope === "旅行" && p.country)
+      countryChain = countryChain.then(function(){ return ensureCountry(p.country); });
+  });
+  return countryChain.then(function(){
+    if (!toInsert.length) return { inserted: 0, skipped: skipped };
+    var rows = toInsert.map(function(p){
+      var row = placeToRow({
+        name: p.name, scope: p.scope === "旅行" ? "旅行" : "香港",
+        country: p.country || "", category: CATEGORIES.indexOf(p.category) >= 0 ? p.category : "其他",
+        city: p.city || "", address: p.address || "", phone: p.phone || "",
+        openingHours: p.openingHours || "",
+        tags: Array.isArray(p.tags) ? p.tags : [],
+        notes: p.notes || "", sourceUrl: p.sourceUrl || "", visited: !!p.visited
+      });
+      if (p.googlePlaceId) row.google_place_id = p.googlePlaceId;
+      if (p.lastCheckedAt) row.last_checked_at = p.lastCheckedAt;
+      return row;
+    });
+    return state.sb.from("places").insert(rows).then(function(res){
+      if (res.error) throw res.error;
+      return { inserted: rows.length, skipped: skipped };
+    });
+  }).then(function(result){
+    var msg = "匯入咗 " + result.inserted + " 個地點" +
+      (result.skipped ? "，跳過已經有嘅 " + result.skipped + " 個" : "") + "。";
+    if (msgEl) msgEl.textContent = msg;
+    toast(msg);
+    loadData();
+    return result;
+  }).catch(function(e){
+    var msg = "匯入唔到：" + (e && e.message ? e.message : e);
+    if (msgEl) msgEl.textContent = msg;
+    toast(msg);
+  });
+}
+function importBackup(file){
+  var msgEl = $("#settings-import-msg");
+  file.text().then(function(text){
+    var data = JSON.parse(text);
+    if (!data || !Array.isArray(data.places)) throw new Error("呢個檔案唔係收藏備份 JSON");
+    return importPlacesList(data.places, Array.isArray(data.countries) ? data.countries : [], msgEl);
+  }).catch(function(e){
+    if (msgEl) msgEl.textContent = "匯入唔到：" + e.message;
+  });
+}
+function importTwoPlaces(){
+  var msgEl = $("#settings-import-two-msg");
+  var two = [
+    { name: "香港媽媽象泰菜屋", scope: "香港", country: "", category: "食",
+      city: "荃灣", address: "荃灣西樓角路202-216號荃昌中心昌寧商場地下20號舖",
+      phone: "6448 7949", openingHours: "每日12:00開始營業", tags: ["泰國菜"],
+      notes: "以外賣為主，並提供多款可轉素食的泰式菜式（如素青咖喱飯）",
+      sourceUrl: "https://www.instagram.com/reel/Dg1t72gBtY_/", visited: false },
+    { name: "炭火焼専門の居酒屋串角", scope: "旅行", country: "日本", category: "食",
+      city: "沖繩", address: "沖繩新都心 : T900-0005 沖繩黑那霸市天久 1-28-17 新里礙多 1F",
+      phone: "", openingHours: "", tags: ["居酒屋"], notes: "",
+      sourceUrl: "https://www.oki-family.com/%E6%B2%96%E7%B8%84%E6%94%BE%E9%A1%8C%E7%82%AD%E7%87%92%E5%B1%8B/",
+      visited: false }
+  ];
+  importPlacesList(two, ["日本","泰國","台灣"], msgEl);
+}
+
+/* ================= 設定指南 + SQL ================= */
+var SETUP_SQL = [
+"-- 想去地點收藏（獨立版）Supabase 設定",
+"-- 喺 Supabase 後台 SQL Editor 貼上成段，㩒 Run。可以重複行，唔會整爛已有資料。",
+"",
+"create extension if not exists pgcrypto;",
+"",
+"create table if not exists public.places (",
+"  id uuid primary key default gen_random_uuid(),",
+"  owner uuid not null default auth.uid() references auth.users(id) on delete cascade,",
+"  name text not null,",
+"  scope text not null default '香港' check (scope in ('香港','旅行')),",
+"  country text,",
+"  category text not null default '其他' check (category in ('食','玩','買','其他')),",
+"  city text not null default '',",
+"  address text not null default '',",
+"  phone text not null default '',",
+"  opening_hours text not null default '',",
+"  tags text[] not null default '{}',",
+"  notes text not null default '',",
+"  source_url text not null default '',",
+"  preview_path text,",
+"  visited boolean not null default false,",
+"  google_place_id text,",
+"  last_checked_at timestamptz,",
+"  created_at timestamptz not null default now()",
+");",
+"",
+"create table if not exists public.countries (",
+"  id uuid primary key default gen_random_uuid(),",
+"  owner uuid not null default auth.uid() references auth.users(id) on delete cascade,",
+"  name text not null,",
+"  created_at timestamptz not null default now(),",
+"  unique (owner, name)",
+");",
+"",
+"alter table public.places enable row level security;",
+"alter table public.countries enable row level security;",
+"",
+"drop policy if exists places_select_own on public.places;",
+"drop policy if exists places_insert_own on public.places;",
+"drop policy if exists places_update_own on public.places;",
+"drop policy if exists places_delete_own on public.places;",
+"create policy places_select_own on public.places for select using (auth.uid() = owner);",
+"create policy places_insert_own on public.places for insert with check (auth.uid() = owner);",
+"create policy places_update_own on public.places for update using (auth.uid() = owner) with check (auth.uid() = owner);",
+"create policy places_delete_own on public.places for delete using (auth.uid() = owner);",
+"",
+"drop policy if exists countries_select_own on public.countries;",
+"drop policy if exists countries_insert_own on public.countries;",
+"drop policy if exists countries_update_own on public.countries;",
+"drop policy if exists countries_delete_own on public.countries;",
+"create policy countries_select_own on public.countries for select using (auth.uid() = owner);",
+"create policy countries_insert_own on public.countries for insert with check (auth.uid() = owner);",
+"create policy countries_update_own on public.countries for update using (auth.uid() = owner) with check (auth.uid() = owner);",
+"create policy countries_delete_own on public.countries for delete using (auth.uid() = owner);",
+"",
+"-- Data API 權限：新 Supabase project 唔會自動俾，要 explicit grant 先讀寫到（RLS 之後仍然淨係自己嘅資料）",
+"grant select, insert, update, delete on public.places to authenticated;",
+"grant select, insert, update, delete on public.countries to authenticated;",
+"grant select, insert, update, delete on public.places to service_role;",
+"grant select, insert, update, delete on public.countries to service_role;",
+"",
+"-- Preview 圖私人 bucket：檔案路徑第一層係 owner 嘅 uid，淨係自己讀寫到",
+"insert into storage.buckets (id, name, public)",
+"values ('previews', 'previews', false)",
+"on conflict (id) do update set public = false;",
+"",
+"drop policy if exists previews_select_own on storage.objects;",
+"drop policy if exists previews_insert_own on storage.objects;",
+"drop policy if exists previews_update_own on storage.objects;",
+"drop policy if exists previews_delete_own on storage.objects;",
+"create policy previews_select_own on storage.objects for select",
+"  using (bucket_id = 'previews' and (storage.foldername(name))[1] = auth.uid()::text);",
+"create policy previews_insert_own on storage.objects for insert",
+"  with check (bucket_id = 'previews' and (storage.foldername(name))[1] = auth.uid()::text);",
+"create policy previews_update_own on storage.objects for update",
+"  using (bucket_id = 'previews' and (storage.foldername(name))[1] = auth.uid()::text)",
+"  with check (bucket_id = 'previews' and (storage.foldername(name))[1] = auth.uid()::text);",
+"create policy previews_delete_own on storage.objects for delete",
+"  using (bucket_id = 'previews' and (storage.foldername(name))[1] = auth.uid()::text);"
+].join("\n");
+
+function openGuide(){ openSheet(guideView); }
+function guideView(){
+  var h = '<div class="sheet-head"><h2>設定指南</h2>' +
+    '<button type="button" class="btn" data-close-sheet>返回</button></div>';
+  h += '<div class="guide">' +
+    '<p class="muted" style="line-height:1.75"><b>Supabase 已經設定好</b>：新 project 開咗、段 SQL 行咗' +
+    '（地點表、國家表、私人圖片 bucket 同「登入先睇到」嘅權限規則齊晒），' +
+    'Project URL 同 publishable key 亦已預填入網站，朋友部電話唔使再入。' +
+    '成個網站運行時唔連任何 AI：資料存你自己 Supabase，認字喺電話本地，檢查執咗未只用 Google Places。</p>' +
+
+    '<h3>第一步：設定共用密碼</h3><ol>' +
+    '<li>返去登入畫面，㩒下面「第一次用，設定密碼」，設定一個<b>專用密碼</b>再確認一次就入到。' +
+    '唔使入 email，亦唔係你 Supabase account 密碼，唔好用返同一個。</li>' +
+    '<li>同朋友共用同一份 list：將呢個密碼俾朋友，大家入同一個密碼就得，唔使記 email、唔使分個人版／共享版；' +
+    '但唔好俾朋友你 Supabase account 密碼。登入一次之後，部電話通常會記住，唔使次次入。</li>' +
+    '<li>未登入就咁開網站只會見到密碼欄，睇唔到地點同 preview 圖；入啱密碼之後先拎到資料。' +
+    '第一次登入會自動加日本／泰國／台灣三個國家。</li></ol>' +
+
+    '<h3>第二步：匯入現有兩個地點</h3><ol>' +
+    '<li>登入後去「設定」㩒「匯入現有兩個地點」，媽媽象泰菜屋同沖繩居酒屋就搬咗過嚟' +
+    '（已經有同名同地址嘅會跳過，唔會重複）。</li>' +
+    '<li>試加一個新地點連 preview 圖，確認 save 到、重新整理都仲喺度，就完成基本設定。</li></ol>' +
+    '<p class="muted small" style="line-height:1.7">小提醒：Supabase 免費 project 如果成個星期完全冇活動會被暫停，' +
+    '入返後台㩒一下 Restore 就得，資料唔會唔見。你每星期入新地點，基本上唔會觸發。' +
+    '下面段 SQL 已經行咗，留嚟做紀錄／將來重建 project 先再用，唔使再行。</p>' +
+
+    '<div class="row" style="margin-top:1rem"><button type="button" class="btn btn-primary" id="guide-copy-sql">複製成段 SQL</button>' +
+    '<span class="small muted" id="guide-copy-msg"></span></div>' +
+    '<pre class="sql" id="guide-sql">' + esc(SETUP_SQL) + '</pre>' +
+
+    '<h3>第三步：Google Places（檢查執咗未）</h3>' +
+    '<p class="muted small" style="line-height:1.7">Google key 唔會預填，要你自己連：整好之後填入網站「設定」。' +
+    '條 key 只存喺填嗰部裝置；邊部電話想用「檢查執咗未」，嗰部就要填一次。</p><ol>' +
+    '<li>去 <a href="https://console.cloud.google.com" target="_blank" rel="noreferrer">Google Cloud Console</a>，開一個新 project（或者用現有嘅）。' +
+    'Places API 要綁 billing account 先開到，但每月有免費額度，你一個月查一次遠遠用唔晒；' +
+    '下面會教你 set 上限，唔會無啦啦俾人碌爆。</li>' +
+    '<li>搜尋「<b>Places API (New)</b>」，㩒 <b>Enable</b>。留意要係 (New) 嗰個，唔係舊版 Places API。</li>' +
+    '<li>去 <b>APIs &amp; Services → Credentials → Create credentials → API key</b>，整一條新 key。</li>' +
+    '<li>㩒入條 key 做限制，呢步好重要：<b>API restrictions</b> 揀 <b>Restrict key</b>，淨係勾 <b>Places API (New)</b>；' +
+    '<b>Application restrictions</b> 揀 <b>Websites</b>，加你網站嘅網址，例如 <code>https://你個名.github.io/*</code>。' +
+    '咁就算條 key 俾人睇到，都淨係可以喺你網站用嚟查 Places。' +
+    '如果未放上 GitHub Pages、想喺而家呢個預覽版先試「檢查執咗未」，要將而家開緊呢個網站嘅網址都加埋入 Websites 限制，唔係會出 403；' +
+    '正式用嗰陣可以刪返預覽網址，淨留 GitHub Pages 網址。</li>' +
+    '<li>去 <b>APIs &amp; Services → Places API (New) → Quotas</b>，將每日上限 set 低啲，例如每日 100 次，' +
+    '做多一重保險。</li>' +
+    '<li>抄低條 key，返嚟網站「設定」填入 Google Places API key。之後㩒「檢查執咗未」就用到。</li></ol>' +
+
+    '<h3>第四步：放上 GitHub Pages（自己擁有個網站）</h3><ol>' +
+    '<li>喺 GitHub 開一個新 repository（例如叫 <code>places</code>），將呢個網站嘅 <code>index.html</code> 上載上去。</li>' +
+    '<li>Repo 入面 <b>Settings → Pages</b>，Source 揀 <b>Deploy from a branch</b>，branch 揀 <code>main</code>，㩒 Save。</li>' +
+    '<li>等一兩分鐘，就會有個 <code>https://你個名.github.io/places/</code> 網址，電話開嚟用就得，' +
+    '可以加去主畫面當 app 用。記得將呢個網址加返入上面 Google key 嘅 Websites 限制。</li>' +
+    '<li>每部裝置第一次開，Supabase 連接已預填，唔使入 key，入共用密碼一次就得，之後會記住；' +
+    '想用「檢查執咗未」嗰部裝置，先再喺設定填 Google key。</li></ol>' +
+    '<p class="muted small" style="line-height:1.7">Code 喺你 GitHub、資料喺你 Supabase、key 喺你自己手上。' +
+    '邊個 AI 或者真人 developer 都接得手，唔會被任何訂閱綁住。</p>' +
+    '</div>';
+  return { html: h, bind: function(root){
+    bindSheetHead(root);
+    var btn = $("#guide-copy-sql", root);
+    btn.addEventListener("click", function(){
+      var msg = $("#guide-copy-msg", root);
+      function fallback(){
+        var pre = $("#guide-sql", root);
+        var range = document.createRange();
+        range.selectNodeContents(pre);
+        var sel = window.getSelection();
+        sel.removeAllRanges(); sel.addRange(range);
+        msg.textContent = "已經幫你選晒成段，長㩒複製就得。";
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(SETUP_SQL).then(function(){
+          msg.textContent = "複製咗，去 Supabase SQL Editor 貼上啦。";
+        }).catch(fallback);
+      } else fallback();
+    });
+  }};
+}
+
+/* ================= 啟動 ================= */
+initSupabase();
+</script>
+</body>
+</html>
